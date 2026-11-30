@@ -1,0 +1,103 @@
+name: Build and publish
+
+# Builds the emulator image from AWS's latest signed arm64 package, records
+# the boot and warm packs by booting it in unkernel, tests the bridge, and
+# publishes the page to GitHub Pages. Every 6 hours it checks for a new
+# AWS Emulator package and republishes only if there is one.
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:   # always rebuilds and publishes
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  EMU_URL: https://downloads.aws.com/aws-emulator/packages/aws-emulator/LTS/latest/aws-emulator_arm64.deb
+  SITE: https://englishcompiler.github.io/aws-emulator-unkernel/
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    outputs:
+      publish: ${{ steps.check.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Is there anything new?
+        id: check
+        run: |
+          etag=$(curl -fsSI "$EMU_URL" | tr -d '\r' | sed -n 's/^etag: *//Ip' | tr -d '"')
+          live=$(curl -fsS "${SITE}image/source.json" 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("etag",""))' 2>/dev/null || true)
+          echo "package etag: $etag, published: ${live:-none}"
+          echo "etag=$etag" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.event_name }}" = "schedule" ] && [ -n "$live" ] && [ "$etag" = "$live" ]; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"; echo "nothing new"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-node@v4
+        if: steps.check.outputs.publish == 'true'
+        with:
+          node-version: 26
+          cache: npm
+
+      - name: Tools
+        if: steps.check.outputs.publish == 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq erofs-utils gpgv binutils xz-utils
+          mkfs.erofs --help 2>&1 | grep -i "available compressors"
+          aws --version
+
+      - run: npm ci
+        if: steps.check.outputs.publish == 'true'
+
+      - name: Bridge tests
+        if: steps.check.outputs.publish == 'true'
+        run: npm test
+
+      - name: Build the emulator image
+        if: steps.check.outputs.publish == 'true'
+        run: image/build.sh dist/image
+
+      - name: Record the boot and warm packs (boots the emulator in unkernel, runs AWS CLI calls)
+        if: steps.check.outputs.publish == 'true'
+        run: node image/trace.ts dist/image
+
+      - name: Build the page
+        if: steps.check.outputs.publish == 'true'
+        run: |
+          npx vite build -c web/vite.config.ts
+          mkdir -p dist/site/image
+          cd dist/image
+          cp packs.json image.json THIRD_PARTY_LICENSES GLIBC_COPYRIGHT VERSIONS emulator-*.erofs *-*.pack ../site/image/
+          printf '{"etag":"%s","built":"%s","commit":"%s"}\n' "${{ steps.check.outputs.etag }}" "$(date -u +%FT%TZ)" "$GITHUB_SHA" > ../site/image/source.json
+          touch ../site/.nojekyll
+          du -sh ../site ../site/image/*
+
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.check.outputs.publish == 'true'
+        with:
+          path: dist/site
+
+  deploy:
+    needs: build
+    if: needs.build.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

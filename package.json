@@ -1,0 +1,31 @@
+{
+  "name": "aws-emulator-unkernel",
+  "version": "0.1.0",
+  "description": "AWS Emulator running in your browser on unkernel (Linux on WebAssembly), reachable from apps on your computer",
+  "license": "MIT",
+  "type": "module",
+  "private": true,
+  "bin": {
+    "aws-emulator-bridge": "bridge/aws-emulator-bridge.mjs"
+  },
+  "files": [
+    "bridge/"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "image": "image/build.sh dist/image",
+    "trace": "node image/trace.ts dist/image",
+    "dev": "vite web",
+    "build": "vite build web",
+    "test": "node --test test/*.test.ts",
+    "smoke": "node test/run-smoke.ts"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "typescript": "5.9.3",
+    "unkernel": "0.3.0-261129-61519ce",
+    "vite": "7.2.4"
+  }
+}

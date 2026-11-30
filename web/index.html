@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>AWS Emulator in the browser</title>
+	<meta name="description" content="AWS Emulator running in your browser on unkernel (Linux compiled to WebAssembly). Point your app's AWS SDK at it from this computer, or over Tailscale.">
+	<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23e8590c'/%3E%3Cpath d='M8 21l8-11 8 11' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+	<link rel="stylesheet" href="./src/style.css">
+</head>
+<body>
+	<header class="top">
+		<div class="brand">
+			<span class="mark" aria-hidden="true"></span>
+			<div>
+				<h1>AWS Emulator <span class="dim">in your browser</span></h1>
+				<p class="sub">The real <a href="https://github.com/aws/aws-emulator">AWS Emulator</a> binary on <a href="https://github.com/pithings/unkernel">unkernel</a>, Linux compiled to WebAssembly. Nothing to install, no AWS account, and your data never leaves this device.</p>
+			</div>
+		</div>
+		<span id="pill" class="pill idle">Not started</span>
+	</header>
+
+	<main>
+		<section class="card" id="unsupported" hidden>
+			<h2>This browser can't run it</h2>
+			<p id="unsupported-why"></p>
+			<p class="dim">unkernel needs WebAssembly JSPI: a current Chrome, Edge or Firefox works.</p>
+		</section>
+
+		<section class="card" id="start">
+			<h2>Start</h2>
+			<p>Your app reaches the emulator in one of two ways. Pick one; you can't switch without reloading.</p>
+			<div class="choices">
+				<div class="choice">
+					<h3>From this computer</h3>
+					<p>A small helper listens on <code>127.0.0.1:9297</code> and carries your app's connections into this tab. In a terminal:</p>
+					<pre class="cmd"><code>npx github:englishcompiler/aws-emulator-unkernel</code><button class="copy" data-copy="npx github:englishcompiler/aws-emulator-unkernel">Copy</button></pre>
+					<p class="dim">It opens this page already paired, and the emulator starts by itself. Needs Node 20 or later.</p>
+					<button id="start-local" class="ghost">Start without the helper</button>
+				</div>
+				<form class="choice" id="ts-form">
+					<h3>Over Tailscale</h3>
+					<p>This tab joins your tailnet as a device. Apps on any of your devices, this one included, reach it at its Tailscale address.</p>
+					<label>Auth key <input id="ts-key" type="password" autocomplete="off" placeholder="tskey-auth-… (empty: log in instead)"></label>
+					<label>Device name <input id="ts-host" value="aws-emulator" pattern="[a-z0-9-]{1,63}"></label>
+					<label class="row"><input id="ts-ephemeral" type="checkbox" checked> Ephemeral: remove the device when this tab closes</label>
+					<button type="submit">Start with Tailscale</button>
+				</form>
+			</div>
+		</section>
+
+		<section class="card" id="progress" hidden>
+			<div class="head-row"><h2>Boot</h2><span><button id="save-state" class="ghost small" hidden title="Keep the emulator's current resources for the next visit">Save state</button> <button id="fresh" class="ghost small" title="Forget the saved snapshot and boot from scratch">Fresh start</button></span></div>
+			<ol class="steps">
+				<li id="step-kernel"><span class="dot"></span><span class="what">Linux kernel (WebAssembly)</span><span class="detail"></span></li>
+				<li id="step-image"><span class="dot"></span><span class="what">Emulator image</span><span class="detail"></span><progress max="1" value="0"></progress></li>
+				<li id="step-ts" hidden><span class="dot"></span><span class="what">Join the tailnet</span><span class="detail"></span></li>
+				<li id="step-emu"><span class="dot"></span><span class="what">AWS Emulator</span><span class="detail"></span></li>
+				<li id="step-conn"><span class="dot"></span><span class="what">Connection</span><span class="detail"></span></li>
+			</ol>
+		</section>
+
+		<section class="card" id="use" hidden>
+			<h2>Use it</h2>
+			<dl class="kv">
+				<dt>Endpoint</dt><dd><code id="endpoint"></code></dd>
+				<dt>Certificate</dt><dd><button id="dl-ca" class="ghost small">Download ca.pem</button> <span class="dim">self-signed, made by this emulator; trust it per app, not system-wide</span></dd>
+				<dt>Credentials</dt><dd id="creds"></dd>
+			</dl>
+			<p id="use-hint"></p>
+			<pre class="cmd"><code id="env"></code><button class="copy" id="copy-env">Copy</button></pre>
+			<details>
+				<summary>SDK notes</summary>
+				<ul>
+					<li><b>AWS CLI, boto3, Go v2</b>: <code>AWS_CA_BUNDLE</code> points at the certificate.</li>
+					<li><b>JavaScript v3 (Node)</b>: <code>NODE_EXTRA_CA_CERTS</code>.</li>
+					<li><b>Java</b>: import <code>ca.pem</code> into a trust store, or use <code>-Djavax.net.ssl.trustStore</code>.</li>
+					<li><b>Rust, .NET</b>: <code>SSL_CERT_FILE</code> (it replaces the system list: only for the test process).</li>
+					<li>S3 works path-style against an IP endpoint, which SDKs choose by themselves.</li>
+				</ul>
+			</details>
+		</section>
+
+		<section class="card" id="logs-card" hidden>
+			<div class="head-row"><h2>Logs</h2><button id="refresh-log" class="ghost small">Refresh emulator log</button></div>
+			<pre id="log" class="log"></pre>
+		</section>
+	</main>
+
+	<footer>
+		<p>Runs AWS Emulator <span id="emu-version">(version from the image)</span> with telemetry off. AWS Emulator is © Amazon (CC0-1.0; vendored code Apache-2.0; <a href="./image/THIRD_PARTY_LICENSES">third-party licences</a>). unkernel is MIT and GPL-2.0. glibc is LGPL-2.1, from Debian. Not affiliated with or endorsed by AWS. For testing only: don't put real secrets or data in it.</p>
+		<p><a href="https://github.com/englishcompiler/aws-emulator-unkernel">Source on GitHub</a></p>
+	</footer>
+	<script type="module" src="./src/main.ts"></script>
+</body>
+</html>
