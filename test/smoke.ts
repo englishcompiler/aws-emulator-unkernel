@@ -1,7 +1,7 @@
 // AWS CLI calls against an emulator endpoint: the trace's warm set and the
 // smoke test. Each is [description, args]; run with --endpoint-url etc.
 
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -34,6 +34,9 @@ export const CALLS: [string, string[]][] = [
 	["logs create-log-group", ["logs", "create-log-group", "--log-group-name", `demo-${RUN}`]],
 	["events put-events", ["events", "put-events", "--entries", '[{"Source":"demo","DetailType":"d","Detail":"{}"}]']],
 	["lambda list-functions", ["lambda", "list-functions"]],
+	// Creating and invoking a function puts the emulator's function runtime in the warm pack.
+	["lambda create-function", ["lambda", "create-function", "--function-name", `fn-${RUN}`, "--runtime", "python3.12", "--handler", "index.handler", "--role", "arn:aws:iam::000000000000:role/lambda", "--zip-file", "fileb://@ZIP"]],
+	["lambda invoke", ["lambda", "invoke", "--function-name", `fn-${RUN}`, "--payload", '{"hello":"world"}', "--cli-binary-format", "raw-in-base64-out", "@OUT"]],
 	// What the page's console calls when its service pages open (warm pack).
 	["s3api list-buckets", ["s3api", "list-buckets"]],
 	["s3api list-objects-v2", ["s3api", "list-objects-v2", "--bucket", `demo-${RUN}`, "--delimiter", "/"]],
@@ -89,10 +92,13 @@ export async function runCalls(env: AwsEnv, log: (l: string) => void = () => {})
 	const dir = mkdtempSync(join(tmpdir(), "awsemu-"));
 	const file = join(dir, "hello.txt");
 	writeFileSync(file, "hello from the browser\n");
+	// A function zip, as the console's "New function" makes it.
+	const zip = join(dir, "fn.zip"), out = join(dir, "invoke.json");
+	execFileSync("python3", ["-I", "-c", "import sys, zipfile; z = zipfile.ZipFile(sys.argv[1], 'w'); z.writestr('index.py', 'def handler(event, context):\\n    return {\"ok\": True, \"echo\": event}\\n'); z.close()", zip]);
 	let queue = "";
 	const results: CallResult[] = [];
 	for (const [name, raw] of CALLS) {
-		const args = raw.map((a) => (a === "@FILE" ? file : a === "@QUEUE" ? queue : a));
+		const args = raw.map((a) => (a === "@FILE" ? file : a === "@QUEUE" ? queue : a === "@OUT" ? out : a.replace("@ZIP", zip)));
 		const t = performance.now();
 		const r = await aws(args, env);
 		const ms = performance.now() - t;
