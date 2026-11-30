@@ -67,9 +67,11 @@ streams in one request each:
 
 - **boot pack** (43 MB): everything starting the emulator and its first TLS
   handshake reads.
-- **warm pack** (36 MB): what the first calls to S3, DynamoDB, SQS, SNS, STS,
-  IAM, Secrets Manager, SSM, KMS, CloudWatch Logs, EventBridge and Lambda read
-  beyond that, streamed in the background after the boot pack.
+- **warm pack** (about 60 MB): what the first calls to every service the
+  console covers read beyond that (their list calls, plus creating and
+  invoking a Lambda function, whose runtime alone is about 15 MB), streamed
+  in the background after the boot pack. Recording the function runtime cut
+  a first-visit invoke from 12.6 s to 6.8 s; the rest is CPU.
 
 The page marks every packed chunk as pending in unkernel's `HttpBase`, so a
 guest read waits for its pack instead of making its own request; anything
@@ -118,11 +120,11 @@ tailnet address.
 
 ## Result
 
-| | Page load to ready (Chrome, local server) |
-| --- | --- |
-| First visit | 7.5 s (packs downloaded: 43 MB, then 36 MB in the background) |
-| Repeat visit, packs cached | 5.6 to 6.3 s |
-| Repeat visit, quick start | **1.6 s** |
+| | Local server (Chrome) | Live site (GitHub Pages, fresh browser) |
+| --- | --- | --- |
+| First visit | 7.5 s | 13.0 to 17.1 s (13.5 MB kernel and 43 MB boot pack first; the warm pack follows in the background) |
+| Repeat visit, packs cached | 5.6 to 6.3 s | |
+| Repeat visit, quick start | **1.6 s** | about 2 s |
 
 On a real network the first visit adds the time to download about 57 MB
 (13.5 MB kernel, 43 MB boot pack).

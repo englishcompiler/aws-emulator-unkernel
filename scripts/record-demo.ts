@@ -7,7 +7,7 @@
 //   npx playwright install chromium   (once)
 //   node scripts/record-demo.ts [SITE_URL]
 //
-// Writes docs/demo.mp4, docs/demo.gif and web/public/demo.mp4. The first
+// Writes docs/demo.gif and web/public/demo.mp4 (served by Pages). The first
 // boot is sped up in the video; its caption shows the real elapsed time.
 
 import { chromium, type Page } from "playwright";
@@ -187,7 +187,7 @@ const bootLen = marks.bootEnd! - marks.bootStart!;
 const bootSpeed = Math.max(1, bootLen / 3.5);   // the boot takes ~3.5 s in the video
 const fastParts: [number, number, number][] = [[marks.bootStart!, marks.bootEnd!, bootSpeed] as [number, number, number], ...ffwd.filter(([x, y]) => y - x > 0.4).map(([x, y]) => [x, y, FF] as [number, number, number])].sort((p, q) => p[0] - q[0]);
 const segs: [number, number, number][] = [];
-let cur = 0;
+let cur = Math.max(0, marks.bootStart! - 0.15);   // from when the page is on screen
 for (const [x, y, sp] of fastParts) { if (x > cur) segs.push([cur, x, 1]); segs.push([Math.max(x, cur), y, sp]); cur = y; }
 segs.push([cur, marks.end!, 1]);
 const filter = segs.map(([x, y, sp], i) => `[0:v]trim=${x.toFixed(3)}:${y.toFixed(3)},setpts=(PTS-STARTPTS)/${sp.toFixed(3)}[v${i}]`).join(";")
@@ -199,7 +199,6 @@ const videoSeconds = segs.reduce((n, [x, y, sp]) => n + (y - x) / sp, 0);
 const gif = join(work, "demo.gif");
 await ff(["-i", mp4, "-vf", "fps=10,scale=960:-1:flags=lanczos,split[s0][s1];[s0]palettegen=max_colors=96:stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle", gif]);
 mkdirSync("docs", { recursive: true });
-copyFileSync(mp4, "docs/demo.mp4");
 copyFileSync(mp4, "web/public/demo.mp4");
 copyFileSync(gif, "docs/demo.gif");
 log(`boot ${bootLen.toFixed(1)} s shown ${bootSpeed.toFixed(1)}× faster, ${fastParts.length - 1} waits at ${FF}×; video ≈ ${videoSeconds.toFixed(1)} s; mp4 ${(statSync(mp4).size / 1e6).toFixed(1)} MB, gif ${(statSync(gif).size / 1e6).toFixed(1)} MB`);

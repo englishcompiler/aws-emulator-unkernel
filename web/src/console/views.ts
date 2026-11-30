@@ -287,13 +287,14 @@ async function sns({ c, nav, el, route, rerender }: Ctx) {
 
 // ---------------------------------------------------------------- Secrets Manager
 async function secrets({ c, nav, el, route, rerender }: Ctx) {
+	// CreateSecret and PutSecretValue need a ClientRequestToken: SDKs add one, raw calls must.
 	const sm = <T = Record<string, unknown>>(op: string, input: unknown) => c.json<T>("secretsmanager", `secretsmanager.${op}`, input);
 	const [name] = route.parts;
 	if (!name) {
 		const { SecretList = [] } = await sm<{ SecretList?: { Name: string; LastChangedDate?: number; Description?: string }[] }>("ListSecrets", { MaxResults: 100 });
 		const n = input("secret name", "", { required: true }), v = input("secret value", "", { required: true, type: "password" });
 		mount(el, pageHead("🔑", "Secrets Manager", `${SecretList.length} secret${SecretList.length === 1 ? "" : "s"}`),
-			inlineForm([n, v], "New secret", async () => { await sm("CreateSecret", { Name: n.value.trim(), SecretString: v.value }); rerender(); }),
+			inlineForm([n, v], "New secret", async () => { await sm("CreateSecret", { Name: n.value.trim(), SecretString: v.value, ClientRequestToken: crypto.randomUUID() }); rerender(); }),
 			table([{ title: "Name", value: (s: typeof SecretList[0]) => h("span", { class: "strong" }, `🔑 ${s.Name}`) }, { title: "Changed", value: (s) => fmtTime(s.LastChangedDate), cls: "muted" }],
 				SecretList, { onRow: (s) => nav.go("secrets", s.Name), empty: "No secrets yet." }));
 		return;
@@ -306,7 +307,7 @@ async function secrets({ c, nav, el, route, rerender }: Ctx) {
 			confirmButton("Delete secret", async () => { await sm("DeleteSecret", { SecretId: name, ForceDeleteWithoutRecovery: true }); nav.go("secrets"); })),
 		val,
 		h("h3", null, "New version"),
-		inlineForm([nv], "Save", async () => { await sm("PutSecretValue", { SecretId: name, SecretString: nv.value }); rerender(); }));
+		inlineForm([nv], "Save", async () => { await sm("PutSecretValue", { SecretId: name, SecretString: nv.value, ClientRequestToken: crypto.randomUUID() }); rerender(); }));
 }
 
 // ---------------------------------------------------------------- Parameter Store

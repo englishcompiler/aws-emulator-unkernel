@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 380" width="1280" height="380" role="img" aria-label="AWS Emulator in your browser: the real AWS Emulator on unkernel, Linux in WebAssembly">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#101114"/>
+      <stop offset="1" stop-color="#1c1d22"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.82" cy="0.35" r="0.55">
+      <stop offset="0" stop-color="#ff9a3c" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#ff9a3c" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="#ffffff" stroke-opacity="0.035" stroke-width="1"/>
+    </pattern>
+    <clipPath id="win"><rect x="760" y="56" width="452" height="268" rx="12"/></clipPath>
+  </defs>
+  <rect width="1280" height="380" rx="20" fill="url(#bg)"/>
+  <rect width="1280" height="380" rx="20" fill="url(#grid)"/>
+  <rect width="1280" height="380" rx="20" fill="url(#glow)"/>
+
+  <!-- wordmark -->
+  <g font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+    <rect x="72" y="74" width="44" height="44" rx="10" fill="#ff9a3c"/>
+    <path d="M84 104 L94 88 L104 104" fill="none" stroke="#1a0e05" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="132" y="107" fill="#ffffff" fill-opacity="0.6" font-size="22" font-weight="500">aws-emulator-unkernel</text>
+    <text x="72" y="182" fill="#ffffff" font-size="56" font-weight="700" letter-spacing="-1">AWS in your browser.</text>
+    <text x="72" y="226" fill="#ffffff" fill-opacity="0.72" font-size="22">The real AWS Emulator on Linux compiled to WebAssembly.</text>
+    <text x="72" y="256" fill="#ffffff" fill-opacity="0.72" font-size="22">Open a URL, point your app at it. No install, no account.</text>
+    <g font-size="15" font-weight="600">
+      <rect x="72" y="290" width="128" height="32" rx="16" fill="#ffffff" fill-opacity="0.08"/>
+      <text x="136" y="311" fill="#ffffff" fill-opacity="0.85" text-anchor="middle">22 services</text>
+      <rect x="210" y="290" width="160" height="32" rx="16" fill="#ffffff" fill-opacity="0.08"/>
+      <text x="290" y="311" fill="#ffffff" fill-opacity="0.85" text-anchor="middle">~2 s warm start</text>
+      <rect x="380" y="290" width="186" height="32" rx="16" fill="#ffffff" fill-opacity="0.08"/>
+      <text x="473" y="311" fill="#ffffff" fill-opacity="0.85" text-anchor="middle">data stays on device</text>
+    </g>
+  </g>
+
+  <!-- a small console window -->
+  <g clip-path="url(#win)">
+    <rect x="760" y="56" width="452" height="268" fill="#191919"/>
+    <rect x="760" y="56" width="132" height="268" fill="#202020"/>
+    <g fill="#ffffff">
+      <rect x="774" y="74" width="16" height="16" rx="4" fill-opacity="0.85"/>
+      <rect x="798" y="79" width="62" height="7" rx="3.5" fill-opacity="0.55"/>
+      <circle cx="878" cy="82" r="4" fill="#4dab9a"/>
+      <rect x="774" y="104" width="104" height="14" rx="5" fill-opacity="0.07"/>
+      <rect x="776" y="132" width="40" height="5" rx="2.5" fill-opacity="0.25"/>
+      <rect x="784" y="146" width="70" height="7" rx="3.5" fill-opacity="0.5"/>
+      <rect x="796" y="162" width="58" height="6" rx="3" fill-opacity="0.32"/>
+      <rect x="796" y="176" width="66" height="6" rx="3" fill-opacity="0.32"/>
+      <rect x="776" y="198" width="52" height="5" rx="2.5" fill-opacity="0.25"/>
+      <rect x="784" y="212" width="64" height="7" rx="3.5" fill-opacity="0.5"/>
+      <rect x="784" y="228" width="40" height="7" rx="3.5" fill-opacity="0.5"/>
+      <rect x="796" y="244" width="54" height="6" rx="3" fill-opacity="0.32"/>
+      <rect x="784" y="260" width="58" height="7" rx="3.5" fill-opacity="0.5"/>
+      <rect x="784" y="276" width="46" height="7" rx="3.5" fill-opacity="0.5"/>
+    </g>
+    <text x="918" y="110" font-family="ui-sans-serif, -apple-system, 'Segoe UI', sans-serif" font-size="26" font-weight="700" fill="#ffffff" fill-opacity="0.9">orders</text>
+    <g fill="#ffffff">
+      <rect x="918" y="124" width="150" height="6" rx="3" fill-opacity="0.3"/>
+      <rect x="918" y="146" width="64" height="18" rx="4" fill="#2383e2"/>
+      <g fill-opacity="0.09"><rect x="918" y="178" width="270" height="1"/><rect x="918" y="204" width="270" height="1"/><rect x="918" y="230" width="270" height="1"/><rect x="918" y="256" width="270" height="1"/><rect x="918" y="282" width="270" height="1"/></g>
+      <g fill-opacity="0.55"><rect x="924" y="188" width="44" height="7" rx="3.5"/><rect x="924" y="214" width="44" height="7" rx="3.5"/><rect x="924" y="240" width="44" height="7" rx="3.5"/><rect x="924" y="266" width="44" height="7" rx="3.5"/></g>
+      <g fill-opacity="0.3"><rect x="990" y="188" width="52" height="7" rx="3.5"/><rect x="990" y="214" width="38" height="7" rx="3.5"/><rect x="990" y="240" width="58" height="7" rx="3.5"/><rect x="990" y="266" width="44" height="7" rx="3.5"/>
+        <rect x="1070" y="188" width="96" height="7" rx="3.5"/><rect x="1070" y="214" width="80" height="7" rx="3.5"/><rect x="1070" y="240" width="102" height="7" rx="3.5"/><rect x="1070" y="266" width="88" height="7" rx="3.5"/></g>
+    </g>
+  </g>
+  <rect x="760.5" y="56.5" width="451" height="267" rx="12" fill="none" stroke="#ffffff" stroke-opacity="0.12"/>
+  <!-- the terminal -->
+  <g font-family="'SFMono-Regular', Menlo, Consolas, monospace" font-size="14">
+    <rect x="700" y="248" width="300" height="92" rx="10" fill="#0d1117" stroke="#30363d"/>
+    <circle cx="718" cy="264" r="4" fill="#3a3f46"/><circle cx="732" cy="264" r="4" fill="#3a3f46"/><circle cx="746" cy="264" r="4" fill="#3a3f46"/>
+    <text x="716" y="294" fill="#7ee787">$ <tspan fill="#c9d1d9">aws dynamodb scan \</tspan></text>
+    <text x="716" y="314" fill="#c9d1d9" xml:space="preserve">    --table-name orders</text>
+    <text x="716" y="332" fill="#8b949e">{ "Count": 5, "Items": [ … ] }</text>
+  </g>
+</svg>
