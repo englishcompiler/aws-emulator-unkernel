@@ -81,14 +81,14 @@ async function packStream(url: string, cacheName: string | null, log: (m: string
 }
 
 /** GET with a timeout to the first byte and retries (a cold CDN edge can stall or answer 503). */
-export async function fetchRetry(url: string, attempts = 4, timeoutMs = 30_000): Promise<Response & { body: ReadableStream<Uint8Array> }> {
+export async function fetchRetry(url: string, attempts = 4, timeoutMs = 30_000, init: RequestInit = {}): Promise<Response & { body: ReadableStream<Uint8Array> }> {
 	let last: unknown;
 	for (let i = 0; i < attempts; i++) {
 		if (i) await new Promise((r) => setTimeout(r, 1000 * 2 ** (i - 1)));
 		const ac = new AbortController();
 		const t = setTimeout(() => ac.abort(), timeoutMs);
 		try {
-			const r = await fetch(url, { signal: ac.signal });
+			const r = await fetch(url, { ...init, signal: ac.signal });
 			clearTimeout(t);
 			if (r.ok && r.body) return r as Response & { body: ReadableStream<Uint8Array> };
 			last = new Error(`HTTP ${r.status}`);
@@ -109,7 +109,9 @@ export async function pruneCache(index: PackIndex, packsUrl: string, cacheName =
 }
 
 export async function openImage({ packsUrl, index, cacheName = "aws-emulator-packs", onProgress, log = console.warn }: OpenImageOptions): Promise<OpenedImage> {
-	const idx = index ?? ((await (await fetchRetry(packsUrl)).json()) as PackIndex);
+	// Revalidated every time: it names this deploy's content-addressed files,
+	// and a stale copy (Pages caches for 10 minutes) would name the last one's.
+	const idx = index ?? ((await (await fetchRetry(packsUrl, 4, 30_000, { cache: "no-cache" })).json()) as PackIndex);
 	if (idx.version !== 3) throw new Error(`packs.json version ${idx.version}: this page expects 3 (reload to get the current page)`);
 	const chunkSize = idx.chunkSize;
 	const base = new PartsImage(idx.image.parts.files.map((f) => new URL(f, packsUrl).href), idx.image.parts.partSize,
