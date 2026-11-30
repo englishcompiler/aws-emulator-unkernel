@@ -52,12 +52,28 @@ jobs:
           node-version: 26
           cache: npm
 
+      # erofs-utils 1.9.4 from source: Ubuntu's 1.7.1 makes LZMA images that
+      # unkernel's kernel does not mount (and 1.9.4 is what was measured).
+      - name: erofs-utils cache
+        if: steps.check.outputs.publish == 'true'
+        id: erofs
+        uses: actions/cache@v4
+        with:
+          path: ~/erofs
+          key: erofs-utils-1.9.4-${{ runner.os }}
+
       - name: Tools
         if: steps.check.outputs.publish == 'true'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq erofs-utils gpgv binutils xz-utils
-          mkfs.erofs --help 2>&1 | grep -i "available compressors"
+          sudo apt-get install -y -qq gpgv binutils xz-utils liblzma-dev uuid-dev zlib1g-dev autoconf automake libtool pkg-config
+          if [ ! -x ~/erofs/bin/mkfs.erofs ]; then
+            curl -fsSL https://git.kernel.org/pub/scm/linux/kernel/git/xiang/erofs-utils.git/snapshot/erofs-utils-1.9.4.tar.gz | tar -xz -C /tmp
+            cd /tmp/erofs-utils-1.9.4 && ./autogen.sh >/dev/null && ./configure -q --prefix="$HOME/erofs" --enable-lzma --disable-fuse && make -s -j"$(nproc)" && make -s install
+          fi
+          echo "$HOME/erofs/bin" >> "$GITHUB_PATH"
+          ~/erofs/bin/mkfs.erofs --version
+          ~/erofs/bin/mkfs.erofs --help 2>&1 | grep -i "available compressors"
           aws --version
 
       - run: npm ci

@@ -49,8 +49,8 @@ const sh = async (g: Guest, script: string) => {
 /** Mount the image (idempotent). */
 export async function mountImage(g: Guest, device = "/dev/wda"): Promise<string> {
 	return (await sh(g, `mkdir -p ${MOUNT} ${HOME}
-grep -q " ${MOUNT} " /proc/mounts || mount -t erofs -o ro ${device} ${MOUNT}
-cat ${MOUNT}/VERSIONS 2>/dev/null || true`)).trim();
+if ! grep -q " ${MOUNT} " /proc/mounts && ! mount -t erofs -o ro ${device} ${MOUNT}; then dmesg | tail -5 >&2; exit 1; fi
+cat ${MOUNT}/VERSIONS`)).trim();
 }
 
 /** The command line that runs the emulator through the image's own ld.so and glibc. */
