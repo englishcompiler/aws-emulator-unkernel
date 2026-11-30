@@ -96,6 +96,12 @@ A read of a chunk that a pack will deliver waits for the pack at most
 run to run, and a chunk the trace saw late must not hold the boot until the
 stream gets there.
 
+Packs are named by their own content hash, not the image's: each trace
+records a slightly different warm set (the boot set has come out identical
+so far), and a browser that applied a cached pack with another build's chunk
+list fed the binary wrong bytes and it crashed at start. `packs.json` is
+revalidated on every visit for the same reason.
+
 ## Snapshots: the quick start
 
 unkernel can snapshot a running machine. A snapshot taken after the emulator
