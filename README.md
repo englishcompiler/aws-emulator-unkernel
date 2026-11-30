@@ -38,8 +38,33 @@ your app ──https──▶ 127.0.0.1:9297 ─┐  bridge helper (npx, no depe
   built-in Tailscale client, relayed over DERP), and the emulator then binds
   its tailnet address. Any device of yours can use it, with no helper.
 - **Fast boot**: see [docs/boot-optimization.md](docs/boot-optimization.md).
-  The first visit downloads about 57 MB before the emulator starts, about 6 s
-  of CPU later it's ready, and later visits resume a snapshot in about 1.5 s.
+  The first visit downloads about 57 MB before the emulator starts and is
+  ready in 8 to 15 s depending on the network; later visits resume a
+  snapshot in about 2 s.
+
+## The page
+
+A Notion-style interface: Home (boot progress, how to connect), Connect,
+Log, Settings, and a **console** for S3 (buckets, folders, upload,
+download), DynamoDB (tables, items as JSON), SQS (send, peek, purge),
+SNS (publish, subscriptions), Secrets Manager, Parameter Store and
+CloudWatch Logs, plus an **API request** page that signs and sends a call
+to any of the emulator's ~450 services.
+
+The console talks HTTPS to the emulator from the page itself, over
+unkernel's `vm.connect()`: TLS 1.3 in JavaScript ([subtls](https://github.com/jawj/subtls),
+vendored with a patch that pins the emulator's own certificate) and SigV4
+signing with WebCrypto. It loads only when you open a service page (22 KB
+gzipped).
+
+**Close UI** removes the whole interface (no DOM, listeners or timers) and
+leaves one status line; the choice is remembered, so the next visit opens
+closed too. The emulator keeps running either way.
+
+**Auto-save** (on by default, Settings): after your apps or the console
+change something, the page snapshots the emulator once things are quiet for
+5 s, and when the tab is hidden; a reload resumes with your resources in a
+second or two. **Fresh start** forgets the snapshot.
 
 ## Using it from your app
 
@@ -73,7 +98,7 @@ npm run trace            # boot it under Node, record the packs (AWS CLI for the
 ln -s ../../dist/image web/public/image
 npm run dev              # http://localhost:5173
 node bridge/aws-emulator-bridge.mjs --page http://localhost:5173/
-npm test                 # bridge tests
+npm test                 # bridge relay; the page's boot path against a flaky CDN
 npm run smoke            # AWS CLI calls through a running bridge
 ```
 
