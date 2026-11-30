@@ -14,6 +14,7 @@ import { readFileSync, openSync, readSync, writeFileSync, fstatSync, mkdtempSync
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { createKernel, BaseDisk, type DiskBase } from "unkernel/node";
 import { startEmulator, EMULATOR_PORT } from "../web/src/emulator.ts";
 import { CHUNK_SIZE, type PackIndex, type PackTier } from "../web/src/bootpack.ts";
@@ -25,6 +26,7 @@ const dir = process.argv[2] ?? "dist/image";
 const imagePath = join(dir, "emulator.erofs");
 // Files are published under content-addressed names: emulator-<sha>.pNNN, <tier>-<sha>.pack.
 for (const f of readdirSync(dir)) if (/^(emulator|boot|warm)-[0-9a-f]{12}\.(erofs|pack|p\d{3})$/.test(f)) unlinkSync(join(dir, f));
+// (packs are named by their own content hash, parts by the image's)
 const image = JSON.parse(readFileSync(join(dir, "image.json"), "utf8")) as { size: number; sha256: string; emulator: string };
 const tag = image.sha256.slice(0, 12);
 const PART_SIZE = 16 * 1024 * 1024;
@@ -55,8 +57,11 @@ const writeTier = (name: string, chunks: number[]): PackTier => {
 		readSync(base.fd, b, 0, len, c * CHUNK_SIZE);
 		return b;
 	});
-	const file = `${name}-${tag}.pack`;
 	const buf = Buffer.concat(parts);
+	// Named by the pack's own content: each trace records a slightly different
+	// set and order of chunks, and a browser's cached pack must never be
+	// applied with another build's chunk list.
+	const file = `${name}-${createHash("sha256").update(buf).update(JSON.stringify(chunks)).digest("hex").slice(0, 12)}.pack`;
 	writeFileSync(join(dir, file), buf);
 	log(`${file}: ${chunks.length} chunks, ${(buf.length / 1e6).toFixed(1)} MB`);
 	return { name, file, chunks, bytes: buf.length };
