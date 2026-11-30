@@ -9,25 +9,21 @@ import { h, mount, copyText, confirmButton } from "./dom.ts";
 import { state, subscribe, type StepId } from "./store.ts";
 import { boot, fetchEmulatorLog, freshStart, saveState, getMachine, autosaveOn, setAutosave } from "./boot.ts";
 import { EMULATOR_PORT } from "./emulator.ts";
+import { SERVICES, CATEGORIES } from "./catalog.ts";
+import { createSidebar } from "./sidebar.ts";
 
 const NPX = "npx github:englishcompiler/aws-emulator-unkernel";
 const UI_KEY = "aws-emulator-ui";
 
 interface PageDef { id: string; icon: string; title: string; service?: boolean }
-export const PAGES: PageDef[] = [
+const LOCAL: PageDef[] = [
 	{ id: "home", icon: "🏠", title: "Home" },
 	{ id: "connect", icon: "🔌", title: "Connect" },
 	{ id: "log", icon: "📜", title: "Log" },
 	{ id: "settings", icon: "⚙️", title: "Settings" },
-	{ id: "s3", icon: "🪣", title: "S3", service: true },
-	{ id: "dynamodb", icon: "🗄️", title: "DynamoDB", service: true },
-	{ id: "sqs", icon: "📨", title: "SQS", service: true },
-	{ id: "sns", icon: "📣", title: "SNS", service: true },
-	{ id: "secrets", icon: "🔑", title: "Secrets Manager", service: true },
-	{ id: "ssm", icon: "🧩", title: "Parameter Store", service: true },
-	{ id: "cwlogs", icon: "📄", title: "CloudWatch Logs", service: true },
-	{ id: "request", icon: "🧪", title: "API request", service: true },
 ];
+const TOOLS: PageDef[] = [{ id: "request", icon: "🧪", title: "API request", service: true }];
+export const PAGES: PageDef[] = [...LOCAL, ...SERVICES.map((s) => ({ id: s.id, icon: s.icon, title: s.title, service: true })), ...TOOLS];
 
 const store = {
 	get closed() { try { return localStorage.getItem(UI_KEY) === "closed"; } catch { return false; } },
@@ -73,18 +69,12 @@ function openUi() {
 	let current = "";
 	let pageUpdate: (() => void) | null = null;
 	let pageCleanup: (() => void) | null = null;
-	const renderNav = () => {
-		const r = route();
-		mount(nav,
-			h("div", { class: "ws" }, h("span", { class: "ws-icon" }, "◧"), h("span", { class: "ws-name" }, "AWS Emulator"), h("span", { class: `dot ${dotClass()}`, title: phaseText() })),
-			...PAGES.filter((p) => !p.service).map(navItem),
-			h("div", { class: "nav-label" }, "Services"),
-			...PAGES.filter((p) => p.service).map(navItem),
-			h("div", { class: "nav-foot" }, h("button", { class: "nav-item", type: "button", on: { click: closeUi } }, h("span", { class: "ni" }, "⤫"), "Close UI")));
-		function navItem(p: PageDef) {
-			return h("a", { class: `nav-item${r.page === p.id ? " active" : ""}`, href: href(p.id), on: { click: () => app.classList.remove("nav-open") } }, h("span", { class: "ni" }, p.icon), p.title);
-		}
-	};
+	const sidebar = createSidebar(nav, {
+		route, href, local: LOCAL, tools: TOOLS, closeUi,
+		onNavigate: () => app.classList.remove("nav-open"),
+		header: () => h("div", { class: "ws" }, h("span", { class: "ws-icon" }, "◧"), h("span", { class: "ws-name" }, "AWS Emulator"), h("span", { class: `dot ${dotClass()}`, title: phaseText() })),
+	});
+	const renderNav = () => sidebar.render();
 	const renderTop = () => { status.textContent = phaseText(); status.className = `top-status ${dotClass()}`; };
 	const show = async () => {
 		const r = route();
@@ -96,7 +86,7 @@ function openUi() {
 		const def = PAGES.find((p) => p.id === r.page)!;
 		mount(crumbs, h("a", { href: href("home") }, "AWS Emulator"), h("span", { class: "sep" }, "/"),
 			h("a", { href: href(def.id) }, `${def.icon} ${def.title}`),
-			...r.parts.flatMap((p, i) => [h("span", { class: "sep" }, "/"), h("a", { href: href(def.id, ...r.parts.slice(0, i + 1)) }, p)]));
+			...r.parts.flatMap((p, i) => [h("span", { class: "sep" }, "/"), h("a", { href: href(def.id, ...r.parts.slice(0, i + 1)) }, crumb(p, i, def.id))]));
 		document.title = `${def.title} · AWS Emulator`;
 		if (def.service) {
 			mount(page, pageHead(def.icon, r.parts.at(-1) ?? def.title), h("p", { class: "muted" }, "Loading…"));
@@ -113,11 +103,10 @@ function openUi() {
 	};
 	const onHash = () => void show();
 	window.addEventListener("hashchange", onHash);
-	const unsub = subscribe(() => { renderTop(); renderNavDot(); pageUpdate?.(); });
-	function renderNavDot() { const d = nav.querySelector(".ws .dot"); if (d) { d.className = `dot ${dotClass()}`; d.setAttribute("title", phaseText()); } }
+	const unsub = subscribe(() => { renderTop(); pageUpdate?.(); });
 	renderTop();
 	void show();
-	teardown = () => { window.removeEventListener("hashchange", onHash); unsub(); pageCleanup?.(); app.replaceChildren(); app.className = ""; };
+	teardown = () => { window.removeEventListener("hashchange", onHash); unsub(); sidebar.destroy(); pageCleanup?.(); app.replaceChildren(); app.className = ""; };
 }
 
 function closeUi() {
@@ -145,6 +134,11 @@ function showBar() {
 	// A closed UI still has to start the emulator when nothing else will.
 	if (state.phase === "idle") void boot({ kind: "local", bridge: null });
 }
+
+/** A breadcrumb label: on spec-driven services the first part is a resource kind ("functions"), shown as a title. */
+const HAND_PAGES = new Set(["s3", "dynamodb", "sqs", "sns", "secrets", "ssm", "cwlogs", "request"]);
+const crumb = (p: string, i: number, page: string) =>
+	i === 0 && !HAND_PAGES.has(page) ? p[0]!.toUpperCase() + p.slice(1) : p.includes("|") ? p.split("|").pop()! : p;
 
 function phaseText(): string {
 	switch (state.phase) {
@@ -178,7 +172,7 @@ const LOCAL_PAGES: Record<string, (el: HTMLElement) => Built> = {
 		const start = h("div");
 		const steps = h("div", { class: "steps" });
 		const use = h("div");
-		mount(el, pageHead("🏠", "AWS Emulator", "The real AWS Emulator, running in this tab on unkernel (Linux in WebAssembly). Nothing to install, no account, nothing leaves this device."), start, steps, use);
+		mount(el, pageHead("🏠", "AWS Emulator", "The real AWS Emulator, running in this tab on unkernel (Linux in WebAssembly). Nothing to install, no account, nothing leaves this device."), start, steps, use, directory());
 		let usedFor = "";
 		const update = () => {
 			start.hidden = state.phase !== "idle";
@@ -273,6 +267,15 @@ const LOCAL_PAGES: Record<string, (el: HTMLElement) => Built> = {
 		return { update };
 	},
 };
+
+/** Home's map of the console: every service by category, with what it is for. */
+function directory(): Node {
+	return h("div", null, h("h3", null, "Services"),
+		h("p", { class: "muted" }, "Browse and change resources here, or call them from your app. The emulator implements about 450 services; ", h("a", { href: href("request") }, "API request"), " reaches any of them."),
+		...CATEGORIES.map((cat) => h("div", { class: "dir-cat" }, h("div", { class: "nav-label" }, cat),
+			h("div", { class: "dir" }, ...SERVICES.filter((s) => s.category === cat).map((s) =>
+				h("a", { class: "dir-card", href: href(s.id) }, h("span", { class: "dir-icon" }, s.icon), h("span", null, h("b", null, s.title), h("span", { class: "muted" }, s.blurb))))))));
+}
 
 function startBlocks(): Node {
 	const key = h("input", { type: "password", autocomplete: "off", placeholder: "tskey-auth-… (empty: log in instead)" });

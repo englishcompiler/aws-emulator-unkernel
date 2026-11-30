@@ -46,6 +46,24 @@ export const CALLS: [string, string[]][] = [
 	["ssm describe-parameters", ["ssm", "describe-parameters"]],
 	["logs describe-log-groups", ["logs", "describe-log-groups"]],
 	["logs describe-log-streams", ["logs", "describe-log-streams", "--log-group-name", `demo-${RUN}`]],
+	// The sidebar's lists for the other services (warm pack).
+	["ecr describe-repositories", ["ecr", "describe-repositories"]],
+	["events list-event-buses", ["events", "list-event-buses"]],
+	["kinesis list-streams", ["kinesis", "list-streams"]],
+	["scheduler list-schedules", ["scheduler", "list-schedules"]],
+	["stepfunctions list-state-machines", ["stepfunctions", "list-state-machines"]],
+	["iam list-users", ["iam", "list-users"]],
+	["iam list-roles", ["iam", "list-roles"]],
+	["iam list-policies", ["iam", "list-policies", "--scope", "Local"]],
+	["kms list-aliases", ["kms", "list-aliases"]],
+	["cognito-idp list-user-pools", ["cognito-idp", "list-user-pools", "--max-results", "60"]],
+	["acm list-certificates", ["acm", "list-certificates"]],
+	["cloudwatch list-metrics", ["cloudwatch", "list-metrics"]],
+	["cloudwatch describe-alarms", ["cloudwatch", "describe-alarms"]],
+	["cloudformation describe-stacks", ["cloudformation", "describe-stacks"]],
+	["apigateway get-rest-apis", ["apigateway", "get-rest-apis"]],
+	["route53 list-hosted-zones", ["route53", "list-hosted-zones"]],
+	["sesv2 list-email-identities", ["sesv2", "list-email-identities"]],
 ];
 
 export interface CallResult { name: string; ok: boolean; ms: number; out: string }

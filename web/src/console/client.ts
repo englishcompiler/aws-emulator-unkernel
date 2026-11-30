@@ -227,3 +227,39 @@ export class AwsError extends Error {
 
 export const xmlText = (d: Document | Element, tag: string) => d.getElementsByTagName(tag)[0]?.textContent ?? "";
 export const xmlAll = (d: Document | Element, tag: string) => Array.from(d.getElementsByTagName(tag));
+
+/** XML to plain objects: elements whose children are all <member> (or <item>) become arrays; leaves become strings. */
+export function xmlToObj(el: Element): unknown {
+	const kids = Array.from(el.children);
+	if (!kids.length) return el.textContent ?? "";
+	if (kids.every((k) => k.localName === "member" || k.localName === "item")) return kids.map(xmlToObj);
+	// A name that repeats among siblings becomes an array of their values.
+	const counts = new Map<string, number>();
+	for (const k of kids) counts.set(k.localName, (counts.get(k.localName) ?? 0) + 1);
+	const out: Record<string, unknown> = {};
+	for (const k of kids) {
+		const v = xmlToObj(k);
+		if ((counts.get(k.localName) ?? 0) > 1) ((out[k.localName] ??= []) as unknown[]).push(v);
+		else out[k.localName] = v;
+	}
+	return out;
+}
+
+/** The interesting part of a query-protocol answer: <XResponse><XResult>…</XResult></XResponse>. */
+export function queryResult(doc: Document): Record<string, unknown> {
+	const root = doc.documentElement;
+	const result = Array.from(root.children).find((c) => c.localName.endsWith("Result"));
+	return (result ? xmlToObj(result) : {}) as Record<string, unknown>;
+}
+
+/** Elements repeated under one parent (a REST-XML list that has no <member> wrapper). */
+export const xmlList = (d: Document | Element, tag: string) => xmlAll(d, tag).map((e) => xmlToObj(e) as Record<string, unknown>);
+
+export async function restJson<T = Record<string, unknown>>(c: AwsClient, service: string, method: string, path: string, body?: unknown, query?: Record<string, string>): Promise<T> {
+	const res = await c.send({ service, method, path, query, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+	const text = res.text();
+	let out: Record<string, unknown> = {};
+	try { out = text ? JSON.parse(text) : {}; } catch { out = { body: text }; }
+	if (res.status >= 300) throw new AwsError(res.status, String(out.__type ?? out.code ?? out.Code ?? `HTTP ${res.status}`).split("#").pop()!, String(out.message ?? out.Message ?? text.slice(0, 300)));
+	return out as T;
+}

@@ -53,6 +53,9 @@ function armAutosave() {
 	document.addEventListener("visibilitychange", () => { if (document.hidden) flush(); });
 	function flush() {
 		if (!dirty || !autosaveOn() || state.phase !== "running") return;
+		// A save in progress may have copied the machine before these changes:
+		// keep them dirty and save again once it is done.
+		if (saving) { void saving.then(() => { clearTimeout(quiet); quiet = window.setTimeout(flush, 500); }); return; }
 		dirty = false;
 		void saveState("auto-saved the emulator's state");
 	}

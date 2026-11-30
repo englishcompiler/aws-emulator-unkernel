@@ -44,12 +44,26 @@ your app ──https──▶ 127.0.0.1:9297 ─┐  bridge helper (npx, no depe
 
 ## The page
 
-A Notion-style interface: Home (boot progress, how to connect), Connect,
-Log, Settings, and a **console** for S3 (buckets, folders, upload,
-download), DynamoDB (tables, items as JSON), SQS (send, peek, purge),
-SNS (publish, subscriptions), Secrets Manager, Parameter Store and
-CloudWatch Logs, plus an **API request** page that signs and sends a call
-to any of the emulator's ~450 services.
+A Notion-style interface. The sidebar lists 22 services by category, each
+expandable into its live resources (buckets, tables, functions, users…),
+with a search box (⌘K). Every service page explains what the service is
+for, shows the same call from the AWS CLI, Python and JavaScript, and lets
+you browse and change resources:
+
+| Category | Services |
+| --- | --- |
+| Storage | S3 (folders, upload, download), ECR (repositories, images) |
+| Database | DynamoDB (tables, items as JSON) |
+| Messaging & events | SQS (send, peek, purge), SNS (publish, subscriptions), EventBridge (buses, rules, targets, put event), Kinesis (put and read records), Scheduler |
+| Compute | Lambda (create from a generated handler, invoke), Step Functions (state machines, start and inspect executions) |
+| Security & identity | IAM (users, access keys, roles, policies), KMS (keys, aliases, encrypt, decrypt), Secrets Manager, Cognito (user pools, users, app clients), Certificate Manager |
+| Management | Parameter Store, CloudWatch Logs, CloudWatch Metrics (data points, alarms), CloudFormation (stacks, resources, events) |
+| Networking & delivery | API Gateway (REST APIs, resources), Route 53 (zones, records), SES (identities, send email) |
+
+The **API request** page signs and sends a call to any of the emulator's
+~450 services. New services are a declarative spec each
+(`web/src/console/specs.ts`): list, describe, create, delete, actions and
+child resources.
 
 The console talks HTTPS to the emulator from the page itself, over
 unkernel's `vm.connect()`: TLS 1.3 in JavaScript ([subtls](https://github.com/jawj/subtls),

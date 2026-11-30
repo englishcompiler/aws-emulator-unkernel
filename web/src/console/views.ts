@@ -5,6 +5,9 @@ import { h, mount, confirmButton, fmtBytes, fmtTime } from "../dom.ts";
 import { pageHead, callout, codeBlock, consoleContext, type Route } from "../ui.ts";
 import { state } from "../store.ts";
 import { AwsClient, AwsError, uriEncode, xmlText, xmlAll } from "./client.ts";
+import { serviceById } from "../catalog.ts";
+import { renderGeneric, hasSpec, usage } from "./generic.ts";
+import { treeOf } from "./specs.ts";
 
 type Nav = { go: (page: string, ...parts: string[]) => void; href: (page: string, ...parts: string[]) => string };
 type Ctx = { c: AwsClient; nav: Nav; el: HTMLElement; route: Route; rerender: () => void };
@@ -31,26 +34,42 @@ const PAGES: Record<string, { icon: string; title: string; render: (x: Ctx) => P
 };
 
 export function renderService(route: Route, el: HTMLElement, nav: Nav): { update?: () => void; cleanup?: () => void } {
-	const def = PAGES[route.page]!;
+	const meta = serviceById(route.page) ?? { ...REQUEST_META };
+	const hand = PAGES[route.page];
 	let alive = true, waiting = false;
 	const run = async () => {
 		const c = getClient();
 		if (!c) {
 			waiting = true;
-			mount(el, pageHead(def.icon, def.title), callout("⏳", state.phase === "failed" ? `The emulator failed to start: ${state.problem}` : "Waiting for the emulator to start…"));
+			mount(el, pageHead(meta.icon, meta.title, meta.blurb), callout("⏳", state.phase === "failed" ? `The emulator failed to start: ${state.problem}` : "Waiting for the emulator to start…"));
 			return;
 		}
 		waiting = false;
 		const rerender = () => { if (alive) void run(); };
 		try {
-			await def.render({ c, nav, el, route, rerender });
+			if (hand) {
+				await hand.render({ c, nav, el, route, rerender });
+				// Service home pages: what it is and how to call it from an app.
+				if (!route.parts.length && alive && route.page !== "request") {
+					const head = el.querySelector(".page-head");
+					if (head) { head.querySelector(".page-sub")?.replaceChildren(meta.blurb, h("br"), h("span", { class: "muted" }, head.querySelector(".page-sub")?.textContent ?? "")); head.after(usage(meta)); }
+				}
+			} else if (hasSpec(route.page)) await renderGeneric({ c, nav, el, service: route.page, parts: route.parts, rerender });
 		} catch (e) {
 			if (!alive) return;
-			mount(el, pageHead(def.icon, route.parts.at(-1) ?? def.title), errorBlock(e), h("p", null, h("a", { href: nav.href(route.page) }, `← Back to ${def.title}`)));
+			mount(el, pageHead(meta.icon, route.parts.at(-1) ?? meta.title), errorBlock(e), h("p", null, h("a", { href: nav.href(route.page) }, `← Back to ${meta.title}`)));
 		}
 	};
 	void run();
 	return { update: () => { if (waiting && state.phase === "running") void run(); }, cleanup: () => { alive = false; } };
+}
+
+const REQUEST_META = { id: "request", icon: "🧪", title: "API request", category: "Tools", blurb: "Call any of the emulator's services, signed for you.", cli: "", boto: "", js: ["", ""] as [string, string], example: { cli: "", py: "", js: "" }, docs: "" };
+
+/** The sidebar's resource tree for a service (loaded with the console). */
+export async function serviceTree(service: string) {
+	const c = getClient();
+	return c ? treeOf(service, c) : null;
 }
 
 // ---------------------------------------------------------------- blocks
