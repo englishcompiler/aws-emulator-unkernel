@@ -72,7 +72,7 @@ log(`boot: ${boot.length} chunks in ${((performance.now() - t0) / 1000).toFixed(
 
 let warm: number[] = [];
 let hasCli = true;
-try { execFileSync("aws", ["--version"], { stdio: "ignore" }); } catch { hasCli = false; }
+try { execFileSync("aws", ["--version"], { stdio: "ignore" }); } catch (e) { hasCli = false; log(`aws --version: ${(e as Error).message}`); }
 if (hasCli) {
 	const fwd = await forward(vm, EMULATOR_PORT);
 	const caFile = join(mkdtempSync(join(tmpdir(), "awsemu-ca-")), "ca.pem");
@@ -84,7 +84,10 @@ if (hasCli) {
 	// A new emulator release that breaks the basics should not be published.
 	if (failed.length > results.length / 5) { log("too many failures: not writing packs"); process.exit(1); }
 	warm = base.order.slice(boot.length);
-} else log("no AWS CLI on PATH: no warm tier");
+} else {
+	log("no AWS CLI on PATH: no warm tier");
+	if (process.env.REQUIRE_WARM) process.exit(1);
+}
 
 const tiers = [writeTier("boot", boot)];
 if (warm.length) tiers.push(writeTier("warm", warm));

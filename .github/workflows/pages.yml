@@ -73,8 +73,9 @@ jobs:
           fi
           echo "$HOME/erofs/bin" >> "$GITHUB_PATH"
           ~/erofs/bin/mkfs.erofs --version
-          (~/erofs/bin/mkfs.erofs --help 2>&1 || true) | grep -i "available compressors"
-          aws --version
+          (~/erofs/bin/mkfs.erofs --help 2>&1 || true) | grep -i "available compressors" || true
+          which -a aws || true
+          aws --version 2>&1 || echo "aws --version exited $?"
 
       - run: npm ci
         if: steps.check.outputs.publish == 'true'
@@ -90,6 +91,8 @@ jobs:
       - name: Record the boot and warm packs (boots the emulator in unkernel, runs AWS CLI calls)
         if: steps.check.outputs.publish == 'true'
         run: node image/trace.ts dist/image
+        env:
+          REQUIRE_WARM: "1"
 
       - name: Build the page
         if: steps.check.outputs.publish == 'true'
