@@ -73,7 +73,7 @@ jobs:
           fi
           echo "$HOME/erofs/bin" >> "$GITHUB_PATH"
           ~/erofs/bin/mkfs.erofs --version
-          ~/erofs/bin/mkfs.erofs --help 2>&1 | grep -i "available compressors"
+          (~/erofs/bin/mkfs.erofs --help 2>&1 || true) | grep -i "available compressors"
           aws --version
 
       - run: npm ci
