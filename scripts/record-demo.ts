@@ -1,11 +1,13 @@
 // Record the README's demo video against the live site, with real actions:
-// a fresh browser boots the emulator, the AWS CLI on this machine creates a
-// bucket through the bridge helper, the console invokes a Lambda function,
-// search, and Close UI. Captions and the terminal panel are drawn into the
-// page (the CLI output in it is the real output of the commands run).
+// a fresh browser boots unaws, the AWS CLI on this machine creates a bucket
+// through the helper and it shows in the console, an ElastiCache Redis
+// cluster is created and used with redis-cli at its Endpoint port, tailcat
+// is started and a second helper reaches the tab through it, and Close UI.
+// Captions and the terminal panel are drawn into the page (the output in it
+// is the real output of the commands run).
 //
 //   npx playwright install chromium   (once)
-//   node scripts/record-demo.ts [SITE_URL]
+//   node scripts/record-demo.ts [SITE_URL]     (needs aws, redis-cli, tailcat; TAILCAT=path)
 //
 // Writes docs/demo.gif and web/public/demo.mp4 (served by Pages). The first
 // boot is sped up in the video; its caption shows the real elapsed time.
@@ -31,8 +33,8 @@ const link = await new Promise<string>((res, rej) => {
 	bridge.on("exit", (c) => rej(new Error(`bridge exited ${c}: ${err}`)));
 });
 
-function aws(args: string[], cwd?: string): Promise<string> {
-	const env = Object.fromEntries(readFileSync(join(bridgeDir, ".env"), "utf8").trim().split("\n").map((l) => l.split(/=(.*)/s).slice(0, 2)));
+function aws(args: string[], cwd?: string, dir = bridgeDir): Promise<string> {
+	const env = Object.fromEntries(readFileSync(join(dir, ".env"), "utf8").trim().split("\n").map((l) => l.split(/=(.*)/s).slice(0, 2)));
 	return new Promise((res) => execFile("aws", [...args, "--output", "text"], { env: { PATH: process.env.PATH, HOME: process.env.HOME, ...env, AWS_PAGER: "", AWS_CONFIG_FILE: "/dev/null", AWS_SHARED_CREDENTIALS_FILE: "/dev/null" }, timeout: 60_000, cwd },
 		(e, out, err) => res((out || err || String(e ?? "")).trim())));
 }
@@ -67,18 +69,21 @@ async function caption(title: string, sub = "") {
 		c.innerHTML = `${t}${s ? `<small>${s}</small>` : ""}`;
 	}, [title, sub, OVERLAY]);
 }
-async function terminal(show: boolean) {
-	await page.evaluate((v) => {
+async function terminal(show: boolean, title = "Terminal · your laptop") {
+	await page.evaluate(([v, ttl]) => {
 		let t = document.getElementById("demo-term");
 		if (!v) { t?.remove(); return; }
-		if (!t) { t = document.createElement("div"); t.id = "demo-term"; t.innerHTML = `<div class="bar"><i></i><i></i><i></i>&nbsp; Terminal · your laptop</div><pre></pre>`; document.body.append(t); }
-	}, show);
+		if (!t) { t = document.createElement("div"); t.id = "demo-term"; t.innerHTML = `<div class="bar"><i></i><i></i><i></i>&nbsp; ${ttl}</div><pre></pre>`; document.body.append(t); }
+	}, [show, title] as const);
 }
+const run = (cmd: string, args: string[], timeout = 60_000): Promise<string> =>
+	new Promise((res) => execFile(cmd, args, { timeout }, (e, out, err) => res((out || err || String(e ?? "")).trim())));
 async function termType(cmd: string) {
-	for (let i = 0; i <= cmd.length; i += 2) {
+	for (let i = 0; i <= cmd.length; i += 4) {
 		await page.evaluate(([c, n]) => { const pre = document.querySelector("#demo-term pre")!; const done = pre.getAttribute("data-done") ?? ""; pre.innerHTML = `${done}<span class="p">$ </span>${(c as string).slice(0, n as number)}▌`; }, [cmd, i] as const);
-		await wait(28);
+		await wait(22);
 	}
+	await page.evaluate(([c]) => { const pre = document.querySelector("#demo-term pre")!; const done = pre.getAttribute("data-done") ?? ""; pre.innerHTML = `${done}<span class="p">$ </span>${c}▌`; }, [cmd] as const);
 }
 async function termOut(cmd: string, out: string) {
 	await page.evaluate(([c, o]) => {
@@ -88,11 +93,11 @@ async function termOut(cmd: string, out: string) {
 		pre.setAttribute("data-done", done); pre.innerHTML = done;
 	}, [cmd, out]);
 }
-/** Waiting stretches (a CLI call, a first-touch operation) are played 4× faster, with a badge saying so. */
-const FF = 4;
+/** Waiting stretches (a CLI call, a first-touch operation) are played 6× faster, with a badge saying so. */
+const FF = 6;
 const ffwd: [number, number][] = [];
 async function fast<T>(p: Promise<T> | (() => Promise<T>)): Promise<T> {
-	await page.evaluate(() => { const c = document.getElementById("demo-cap"); if (c && !c.querySelector(".ff")) c.insertAdjacentHTML("afterbegin", `<span class="ff" style="float:right;margin-left:12px;font-size:13px;color:#ffd666">⏩ 4×</span>`); });
+	await page.evaluate(() => { const c = document.getElementById("demo-cap"); if (c && !c.querySelector(".ff")) c.insertAdjacentHTML("afterbegin", `<span class="ff" style="float:right;margin-left:12px;font-size:13px;color:#ffd666">⏩ 6×</span>`); });
 	const start = at();
 	try { return await (typeof p === "function" ? p() : p); }
 	finally {
@@ -107,7 +112,7 @@ const marks: Record<string, number> = {};
 log(`opening ${SITE}`);
 await page.goto(link);
 marks.bootStart = at();
-await caption("Open one URL: the real AWS Emulator boots in your browser", "Linux in WebAssembly (unkernel) · nothing to install · no AWS account");
+await caption("unaws: open one URL, the real AWS Emulator boots in your browser", "Linux in WebAssembly (unkernel) · nothing to install · no AWS account");
 // A live clock of the real boot time (the video speeds this part up).
 await page.evaluate(() => {
 	const t0 = performance.now();
@@ -121,7 +126,8 @@ log(`ready: ${readyText} after ${(marks.bootEnd - marks.bootStart).toFixed(1)} s
 await caption("Running", `${readyText} · helper paired: apps on this laptop can connect`);
 await page.waitForFunction(() => /helper paired/.test(document.querySelector(".page")?.textContent ?? ""), null, { timeout: 30_000 }).catch(() => {});
 for (let i = 0; i < 50 && !existsSync(join(bridgeDir, ".env")); i++) await wait(100);
-await wait(1800);
+await wait(1200);
+marks.s3 = at();
 
 // The app side: the AWS CLI on this machine, through the helper.
 await caption("Your app talks to it like AWS", "AWS CLI / SDKs on the same laptop → https://127.0.0.1:9297 → the tab");
@@ -139,40 +145,91 @@ await wait(900);
 await page.locator(".sidebar a.nav-item.sub", { hasText: "from-my-laptop" }).click();
 await fast(page.locator(".page td", { hasText: "hello.txt" }).waitFor({ timeout: 15_000 }));
 await caption("…and it shows up in the console", "the sidebar tree lists live resources of every service");
-await wait(2200);
+await wait(1500);
+marks.db = at();
 await terminal(false);
 
-// The console: a Lambda function, created and invoked from the page.
-await caption("Create and invoke a Lambda function", "22 services: S3, DynamoDB, SQS, SNS, EventBridge, Lambda, Step Functions, IAM, KMS…");
-await clickText(".sidebar a.svc-link", "Lambda");
-await fast(page.locator(".page button", { hasText: "New function" }).click());
-await page.locator(".panel input").first().click();
-await page.keyboard.type("hello-fn", { delay: 70 });
-await page.locator(".panel button", { hasText: "Create function" }).click();
-await fast(page.locator(".page tr.click", { hasText: "hello-fn" }).waitFor({ timeout: 30_000 }));
-await wait(500);
-await page.locator(".page tr.click", { hasText: "hello-fn" }).click();
-const invoke = page.locator("section.kind", { hasText: "⚡ Invoke" });
-await fast(invoke.waitFor({ timeout: 15_000 }));
-await invoke.scrollIntoViewIfNeeded();
-await invoke.locator("button.primary").click();
-await fast(invoke.locator("text=Done in").waitFor({ timeout: 30_000 }));
-await invoke.locator(".code").scrollIntoViewIfNeeded();
-await caption("The function really runs", "Python handler → {\"ok\": true, \"echo\": …}");
-await wait(2400);
+// Databases: an ElastiCache Redis cluster, used with redis-cli at its Endpoint port.
+await caption("Real databases, at their own ports", "RDS and ElastiCache start engines in the tab · the helper opens the same port on your laptop");
+await terminal(true);
+await clickText(".sidebar a.svc-link", "ElastiCache");
+const c3 = "aws elasticache create-cache-cluster --cache-cluster-id cache --engine redis --cache-node-type cache.t3.micro --num-cache-nodes 1";
+await termType(c3);
+await termOut(c3, await fast(aws(["elasticache", "create-cache-cluster", "--cache-cluster-id", "cache", "--engine", "redis", "--cache-node-type", "cache.t3.micro", "--num-cache-nodes", "1", "--query", "CacheCluster.CacheClusterStatus"])));
+const port = await fast(async () => {
+	for (let i = 0; i < 60; i++) {
+		const out = await aws(["elasticache", "describe-cache-clusters", "--show-cache-node-info", "--query", "CacheClusters[0].[CacheClusterStatus,CacheNodes[0].Endpoint.Port]"]);
+		const [st, p] = out.split(/\s+/);
+		if (st === "available" && Number(p)) {
+			for (let j = 0; j < 40 && (await run("redis-cli", ["-p", p, "ping"], 5000)) !== "PONG"; j++) await wait(250);   // the helper's route is up
+			return Number(p);
+		}
+		await wait(500);
+	}
+	throw new Error("cache cluster not available");
+});
+const c4 = "aws elasticache describe-cache-clusters --show-cache-node-info --query 'CacheClusters[0].CacheNodes[0].Endpoint'";
+await termType(c4);
+await termOut(c4, await aws(["elasticache", "describe-cache-clusters", "--show-cache-node-info", "--query", "CacheClusters[0].CacheNodes[0].Endpoint"]));
+// Show the new cluster in the console (re-open the page: it lists on open).
+await page.evaluate(() => { location.hash = "#/elasticache/clusters"; });
+await page.evaluate(() => { location.hash = "#/elasticache"; });
+await fast(page.locator(".page td", { hasText: "cache" }).first().waitFor({ timeout: 15_000 }).catch(() => {}));
+const c5 = `redis-cli -p ${port} set greeting "hello from my laptop"`;
+await termType(c5);
+await termOut(c5, await run("redis-cli", ["-p", String(port), "set", "greeting", "hello from my laptop"]));
+const c6 = `redis-cli -p ${port} get greeting`;
+await termType(c6);
+await termOut(c6, await run("redis-cli", ["-p", String(port), "get", "greeting"]));
+await caption("Real databases, at their own ports", "RDS (PostgreSQL, MySQL) works the same way · all over the one connection the tab already has");
+await wait(2000);
+marks.tc = at();
+await terminal(false);
 
-// Search and Close UI.
-await caption("⌘K to find any service", "and every page shows the same call from the CLI, Python and JavaScript");
-await page.keyboard.press("Meta+K");
-await page.keyboard.type("queue", { delay: 90 });
-await wait(600);
-await page.keyboard.press("Enter");
-await fast(page.locator(".page h1", { hasText: "SQS" }).waitFor({ timeout: 15_000 }));
-await wait(1300);
+// tailcat: the tab becomes reachable from anywhere, no account; a second helper uses it.
+await caption("Apps elsewhere: tailcat, no account", "the tab becomes a tailcat server · its address is the key");
+await page.evaluate(() => { location.hash = "#/connect"; });
+await page.locator("#m-tailcat").waitFor();
+await page.evaluate(() => document.getElementById("m-tailcat")?.scrollIntoView({ block: "start" }));
+await wait(500);
+await page.locator("button", { hasText: "Start tailcat" }).click();
+const addr = await fast(async () => {
+	for (let i = 0; i < 120; i++) {
+		const a = await page.evaluate(() => (globalThis as unknown as { unaws: { state: { tailcat: { state: string; addr?: string } } } }).unaws.state.tailcat);
+		if (a.state === "ready" && a.addr) return a.addr;
+		if (a.state === "failed") throw new Error("tailcat failed");
+		await wait(250);
+	}
+	throw new Error("tailcat not ready");
+});
+await page.evaluate(() => document.getElementById("m-tailcat")?.scrollIntoView({ block: "start" }));
+await wait(900);
+await terminal(true, "Terminal · any machine (here: a second helper on this laptop)");
+const tcDir = join(work, "tc");
+const short = `${addr.slice(0, 14)}…`;
+const c7 = `npx github:englishcompiler/unaws --tailcat ${short}`;
+await termType(c7);
+const tcHelper = spawn("npx", ["-y", "github:englishcompiler/unaws", "--tailcat", addr, "--tailcat-bin", process.env.TAILCAT ?? "tailcat", "--dir", tcDir, "--port", "19397"], { stdio: ["ignore", "ignore", "pipe"] });
+const ready = await fast(new Promise<string>((res, rej) => {
+	let err = "";
+	tcHelper.stderr.on("data", (d) => { err += d; const m = /\[unaws\] page ready[^\n]*/.exec(err); if (m) res(m[0]); });
+	tcHelper.on("exit", (c) => rej(new Error(`tailcat helper exited ${c}: ${err}`)));
+}));
+await termOut(c7, ready.replace(/; endpoint/, "\n[unaws] endpoint"));
+const c8 = "aws s3 ls";
+await termType(c8);
+await termOut(c8, await fast(aws(["s3", "ls"], undefined, tcDir)));
+await caption("Apps elsewhere: tailcat, no account", "env files and every database port too, over one tailcat connection");
+await wait(2000);
+marks.close = at();
+await terminal(false);
+tcHelper.kill();
+
+// Close UI.
 await caption("Close the UI for speed", "one status line left · the emulator keeps running · remembered for next time");
 await wait(900);
 await page.locator(".topbar button", { hasText: "Close UI" }).click();
-await wait(2600);
+await wait(2000);
 marks.end = at();
 
 const video = page.video()!;
@@ -201,6 +258,8 @@ await ff(["-i", mp4, "-vf", "fps=10,scale=960:-1:flags=lanczos,split[s0][s1];[s0
 mkdirSync("docs", { recursive: true });
 copyFileSync(mp4, "web/public/demo.mp4");
 copyFileSync(gif, "docs/demo.gif");
+const shown = (a: number, b: number) => segs.reduce((n, [x, y, sp]) => n + Math.max(0, Math.min(y, b) - Math.max(x, a)) / sp, 0);
+log(`video seconds: boot→s3 ${shown(0, marks.s3!).toFixed(1)}, s3 ${shown(marks.s3!, marks.db!).toFixed(1)}, databases ${shown(marks.db!, marks.tc!).toFixed(1)}, tailcat ${shown(marks.tc!, marks.close!).toFixed(1)}, close ${shown(marks.close!, marks.end!).toFixed(1)}`);
 log(`boot ${bootLen.toFixed(1)} s shown ${bootSpeed.toFixed(1)}× faster, ${fastParts.length - 1} waits at ${FF}×; video ≈ ${videoSeconds.toFixed(1)} s; mp4 ${(statSync(mp4).size / 1e6).toFixed(1)} MB, gif ${(statSync(gif).size / 1e6).toFixed(1)} MB`);
 void readdirSync;
 process.exit(0);

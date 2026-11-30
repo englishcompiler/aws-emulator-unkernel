@@ -23,8 +23,8 @@
 </p>
 
 <p align="center">
-  <a href="https://englishcompiler.github.io/unaws/demo.mp4"><img src="docs/demo.gif" alt="Demo: the emulator boots in a browser tab, the AWS CLI on the laptop creates a bucket that appears in the console, a Lambda function is created and invoked, search, and Close UI" width="100%"></a>
-  <br><sub>Real recording of the live site in a fresh browser (<code>scripts/record-demo.ts</code>). The first boot and a few waits are sped up, and say so on screen.</sub>
+  <a href="https://englishcompiler.github.io/unaws/demo.mp4"><img src="docs/demo.gif" alt="Demo: unaws boots in a browser tab; the AWS CLI on the laptop creates a bucket that appears in the console; an ElastiCache Redis cluster is created and redis-cli talks to it at its Endpoint port; tailcat starts and a second helper reaches the tab through it; Close UI" width="100%"></a>
+  <br><sub>Real recording of the live site in a fresh browser (<code>scripts/record-demo.ts</code>): real AWS CLI, <code>redis-cli</code> and tailcat. The first boot and a few waits are sped up, and say so on screen.</sub>
 </p>
 
 **unaws** runs [AWS's own emulator](https://github.com/aws/aws-emulator),
