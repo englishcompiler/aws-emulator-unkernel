@@ -12,6 +12,11 @@ const log = (m: string) => console.error(`[shots] ${m}`);
 mkdirSync("docs/img", { recursive: true });
 
 await page.goto(`${SITE}#/home`);
+// The chooser first: how to connect, with the recommendation for "on this computer".
+await page.locator(".choice.recommended").waitFor();
+await page.waitForTimeout(400);
+await page.screenshot({ path: "docs/img/choose.png" });
+log("choose");
 await page.locator("button", { hasText: "Start in this tab" }).click();
 await page.waitForFunction(() => /Running/.test(document.querySelector(".top-status")?.textContent ?? ""), null, { timeout: 180_000 });
 await page.evaluate(() => { location.hash = "#/s3"; });

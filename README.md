@@ -44,6 +44,8 @@ SDK at it, or click through its resources in a Notion-style console.
 Open **[englishcompiler.github.io/unaws](https://englishcompiler.github.io/unaws/)**. The page asks where
 your app runs and highlights the best of four ways to connect:
 
+<p align="center"><img src="docs/img/choose.png" alt="Home page: where will your app run? Four highlighted ways to connect (helper, tailcat, no helper, Tailscale) with the recommended one marked" width="100%"></p>
+
 | | Way | Best when | You need | Databases |
 | --- | --- | --- | --- | --- |
 | 💻 | **Helper** (recommended) | your app runs on this computer | Node 22.6+ | ✅ each at its own port |
