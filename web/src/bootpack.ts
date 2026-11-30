@@ -101,21 +101,21 @@ export async function fetchRetry(url: string, attempts = 4, timeoutMs = 30_000, 
 }
 
 /** Drop cached packs of other image builds (call once the current ones are in). */
-export async function pruneCache(index: PackIndex, packsUrl: string, cacheName = "aws-emulator-packs"): Promise<void> {
+export async function pruneCache(index: PackIndex, packsUrl: string, cacheName = "unaws-packs"): Promise<void> {
 	if (typeof caches === "undefined") return;
 	const cache = await caches.open(cacheName);
 	const keep = new Set(index.tiers.map((t) => new URL(t.file, packsUrl).href));
 	for (const k of await cache.keys()) if (!keep.has(k.url)) await cache.delete(k);
 }
 
-export async function openImage({ packsUrl, index, cacheName = "aws-emulator-packs", onProgress, log = console.warn }: OpenImageOptions): Promise<OpenedImage> {
+export async function openImage({ packsUrl, index, cacheName = "unaws-packs", onProgress, log = console.warn }: OpenImageOptions): Promise<OpenedImage> {
 	// Revalidated every time: it names this deploy's content-addressed files,
 	// and a stale copy (Pages caches for 10 minutes) would name the last one's.
 	const idx = index ?? ((await (await fetchRetry(packsUrl, 4, 30_000, { cache: "no-cache" })).json()) as PackIndex);
 	if (idx.version !== 3) throw new Error(`packs.json version ${idx.version}: this page expects 3 (reload to get the current page)`);
 	const chunkSize = idx.chunkSize;
 	const base = new PartsImage(idx.image.parts.files.map((f) => new URL(f, packsUrl).href), idx.image.parts.partSize,
-		idx.image.size, chunkSize, `aws-emulator-image ${idx.image.sha256}`, log);
+		idx.image.size, chunkSize, `unaws-image ${idx.image.sha256}`, log);
 	const disk = new BaseDisk(base);
 
 	// A tier's chunks are pending from when its stream starts until their

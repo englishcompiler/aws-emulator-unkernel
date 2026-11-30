@@ -1,10 +1,10 @@
 // Run the AWS CLI calls of smoke.ts against a running bridge (or any endpoint):
-//   node test/run-smoke.ts [~/.aws/emulator-unkernel]
+//   node test/run-smoke.ts [~/.aws/unaws]
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { runCalls } from "./smoke.ts";
-const dir = process.argv[2] ?? join(homedir(), ".aws", "emulator-unkernel");
+const dir = process.argv[2] ?? join(homedir(), ".aws", "unaws");
 const env = Object.fromEntries(readFileSync(join(dir, ".env"), "utf8").trim().split("\n").map((l) => l.split(/=(.*)/s).slice(0, 2)));
 const t = performance.now();
 const r = await runCalls({ endpoint: env.AWS_ENDPOINT_URL, caFile: env.AWS_CA_BUNDLE }, (l) => console.log(l));

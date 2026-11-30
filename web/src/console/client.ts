@@ -121,24 +121,28 @@ export interface AwsRequest {
 	body?: Uint8Array | string;
 }
 
+/** Where a request goes: a machine (this tab's, or another tab's through the mesh) and its certificate. */
+export interface Target { vm: Connectable; caPem: string; credentials?: { accessKeyId: string; secretAccessKey: string } }
+
 export class AwsClient {
-	#vm: Connectable;
-	#pinned: Uint8Array;
-	#idle: Session[] = [];
+	#main: Target;
+	#route: (service: string) => Target | null;
+	#idle = new Map<string, Session[]>();   // per certificate (one per machine)
 	readonly region = "us-east-1";
 	readonly host = `127.0.0.1:${EMULATOR_PORT}`;
-	#key = "test";
-	#secret = "test";
 
-	constructor(vm: Connectable, caPem: string, credentials?: { accessKeyId: string; secretAccessKey: string }) {
-		this.#vm = vm;
-		this.#pinned = derFromPem(caPem);
-		if (credentials) { this.#key = credentials.accessKeyId; this.#secret = credentials.secretAccessKey; }
+	/** route: services that live in another tab (RDS, ElastiCache in a databases tab) get that tab's target. */
+	constructor(vm: Connectable, caPem: string, credentials?: { accessKeyId: string; secretAccessKey: string }, route: (service: string) => Target | null = () => null) {
+		this.#main = { vm, caPem, credentials };
+		this.#route = route;
 	}
 
-	async #session(): Promise<{ s: Session; reused: boolean }> {
-		for (let s = this.#idle.pop(); s; s = this.#idle.pop()) if (!s.dead) return { s, reused: true };
-		return { s: await Session.open(this.#vm, this.#pinned), reused: false };
+	#target(service: string): Target { return this.#route(service) ?? this.#main; }
+
+	async #session(t: Target): Promise<{ s: Session; reused: boolean }> {
+		const idle = this.#idle.get(t.caPem) ?? [];
+		for (let s = idle.pop(); s; s = idle.pop()) if (!s.dead) return { s, reused: true };
+		return { s: await Session.open(t.vm, derFromPem(t.caPem)), reused: false };
 	}
 
 	async send(r: AwsRequest): Promise<HttpResponse> {
@@ -160,29 +164,31 @@ export class AwsClient {
 		const canonical = [method, path, qs, ...names.map((n) => `${n}:${headers[n]!.trim()}`), "", names.join(";"), payloadHash].join("\n");
 		const scope = `${date}/${this.region}/${r.service}/aws4_request`;
 		const toSign = ["AWS4-HMAC-SHA256", now, scope, await sha256(enc.encode(canonical))].join("\n");
-		let k: ArrayBuffer = await hmac(enc.encode(`AWS4${this.#secret}`), date);
+		const t = this.#target(r.service);
+		const keyId = t.credentials?.accessKeyId ?? "test", secret = t.credentials?.secretAccessKey ?? "test";
+		let k: ArrayBuffer = await hmac(enc.encode(`AWS4${secret}`), date);
 		for (const part of [this.region, r.service, "aws4_request"]) k = await hmac(k, part);
 		const signature = hex(await hmac(k, toSign));
-		headers.authorization = `AWS4-HMAC-SHA256 Credential=${this.#key}/${scope}, SignedHeaders=${names.join(";")}, Signature=${signature}`;
+		headers.authorization = `AWS4-HMAC-SHA256 Credential=${keyId}/${scope}, SignedHeaders=${names.join(";")}, Signature=${signature}`;
 		const head = `${method} ${path}${qs ? `?${qs}` : ""} HTTP/1.1\r\n${Object.entries(headers).map(([n, v]) => `${n}: ${v}`).join("\r\n")}\r\n\r\n`;
 
 		// Retry once, and only when a reused kept-alive session failed (the
 		// server closed it while idle): then the request never reached it.
 		// A fresh session's failure is reported, so nothing runs twice.
-		const first = await this.#session();
+		const first = await this.#session(t);
 		try {
-			return await this.#exchange(first.s, head, body);
+			return await this.#exchange(t, first.s, head, body);
 		} catch (e) {
-			for (const x of this.#idle.splice(0)) x.close();
+			for (const x of (this.#idle.get(t.caPem) ?? []).splice(0)) x.close();
 			if (!first.reused) throw e;
 		}
-		return this.#exchange(await Session.open(this.#vm, this.#pinned), head, body);
+		return this.#exchange(t, await Session.open(t.vm, derFromPem(t.caPem)), head, body);
 	}
 
-	async #exchange(s: Session, head: string, body: Uint8Array): Promise<HttpResponse> {
+	async #exchange(t: Target, s: Session, head: string, body: Uint8Array): Promise<HttpResponse> {
 		try {
 			const res = await s.request(head, body);
-			if (!s.dead) this.#idle.push(s);
+			if (!s.dead) { if (!this.#idle.has(t.caPem)) this.#idle.set(t.caPem, []); this.#idle.get(t.caPem)!.push(s); }
 			return res;
 		} catch (e) {
 			s.close();
@@ -217,7 +223,7 @@ export class AwsClient {
 		return res;
 	}
 
-	close() { for (const s of this.#idle.splice(0)) s.close(); }
+	close() { for (const l of this.#idle.values()) for (const s of l.splice(0)) s.close(); }
 }
 
 export class AwsError extends Error {

@@ -8,12 +8,11 @@
 import { h, mount, copyText, confirmButton } from "./dom.ts";
 import { state, subscribe, type StepId } from "./store.ts";
 import { boot, fetchEmulatorLog, freshStart, saveState, getMachine, autosaveOn, setAutosave } from "./boot.ts";
-import { EMULATOR_PORT } from "./emulator.ts";
+import { chooser, conflictBlock, connectBody, dbsBlock, tabsBlock, envText, NPX } from "./connect.ts";
 import { SERVICES, CATEGORIES } from "./catalog.ts";
 import { createSidebar } from "./sidebar.ts";
 
-const NPX = "npx github:englishcompiler/aws-emulator-unkernel";
-const UI_KEY = "aws-emulator-ui";
+const UI_KEY = "unaws-ui";
 
 interface PageDef { id: string; icon: string; title: string; service?: boolean }
 const LOCAL: PageDef[] = [
@@ -72,7 +71,7 @@ function openUi() {
 	const sidebar = createSidebar(nav, {
 		route, href, local: LOCAL, tools: TOOLS, closeUi,
 		onNavigate: () => app.classList.remove("nav-open"),
-		header: () => h("div", { class: "ws" }, h("span", { class: "ws-icon" }, "◧"), h("span", { class: "ws-name" }, "AWS Emulator"), h("span", { class: `dot ${dotClass()}`, title: phaseText() })),
+		header: () => h("div", { class: "ws" }, h("span", { class: "ws-icon" }, "◧"), h("span", { class: "ws-name" }, state.role === "db" ? "unaws · databases" : "unaws"), h("span", { class: `dot ${dotClass()}`, title: phaseText() })),
 	});
 	const renderNav = () => sidebar.render();
 	const renderTop = () => { status.textContent = phaseText(); status.className = `top-status ${dotClass()}`; };
@@ -84,10 +83,10 @@ function openUi() {
 		current = key;
 		pageCleanup?.(); pageCleanup = null; pageUpdate = null;
 		const def = PAGES.find((p) => p.id === r.page)!;
-		mount(crumbs, h("a", { href: href("home") }, "AWS Emulator"), h("span", { class: "sep" }, "/"),
+		mount(crumbs, h("a", { href: href("home") }, state.role === "db" ? "unaws (databases tab)" : "unaws"), h("span", { class: "sep" }, "/"),
 			h("a", { href: href(def.id) }, `${def.icon} ${def.title}`),
 			...r.parts.flatMap((p, i) => [h("span", { class: "sep" }, "/"), h("a", { href: href(def.id, ...r.parts.slice(0, i + 1)) }, crumb(p, i, def.id))]));
-		document.title = `${def.title} · AWS Emulator`;
+		document.title = `${def.title} · ${state.role === "db" ? "unaws databases" : "unaws"}`;
 		if (def.service) {
 			mount(page, pageHead(def.icon, r.parts.at(-1) ?? def.title), h("p", { class: "muted" }, "Loading…"));
 			const views = await import("./console/views.ts");
@@ -122,17 +121,17 @@ function showBar() {
 	bar.hidden = false;
 	const dot = h("span", { class: "dot" });
 	const text = h("span", { class: "bar-text" });
-	mount(bar, dot, h("b", null, "AWS Emulator"), text, h("button", { class: "btn subtle", type: "button", on: { click: () => { unsub(); openUi(); } } }, "Open UI"));
+	mount(bar, dot, h("b", null, state.role === "db" ? "unaws · databases tab" : "unaws"), text, h("button", { class: "btn subtle", type: "button", on: { click: () => { unsub(); openUi(); } } }, "Open UI"));
 	const render = () => {
 		dot.className = `dot ${dotClass()}`;
 		const conn = state.mode === "local" && state.bridge.wanted ? (state.bridge.connected ? " · helper paired" : " · helper not paired") : "";
 		text.textContent = ` ${phaseText()}${state.endpoint ? ` · ${state.endpoint}` : ""}${conn}`;
-		document.title = `${state.phase === "running" ? "● " : ""}AWS Emulator`;
+		document.title = `${state.phase === "running" ? "● " : ""}unaws${state.role === "db" ? " databases" : ""}`;
 	};
 	const unsub = subscribe(render);
 	render();
 	// A closed UI still has to start the emulator when nothing else will.
-	if (state.phase === "idle") void boot({ kind: "local", bridge: null });
+	if (state.phase === "idle" && !state.conflict) void boot({ kind: "local", bridge: null });
 }
 
 /** A breadcrumb label: on spec-driven services the first part is a resource kind ("functions"), shown as a title. */
@@ -172,11 +171,18 @@ const LOCAL_PAGES: Record<string, (el: HTMLElement) => Built> = {
 		const start = h("div");
 		const steps = h("div", { class: "steps" });
 		const use = h("div");
-		mount(el, pageHead("🏠", "AWS Emulator", "The real AWS Emulator, running in this tab on unkernel (Linux in WebAssembly). Nothing to install, no account, nothing leaves this device."), start, steps, use, directory());
-		let usedFor = "";
+		const intro = state.role === "db"
+			? "This tab runs the databases (RDS, ElastiCache) for the main unaws tab: its own emulator, CPU thread and memory. Keep it open; it can stay in the background."
+			: "The real AWS Emulator, running in this tab on unkernel (Linux in WebAssembly). Nothing to install, no account, nothing leaves this device unless you connect it.";
+		mount(el, pageHead(state.role === "db" ? "🗄️" : "🏠", state.role === "db" ? "Databases tab" : "unaws: AWS in your browser", intro), start, steps, use, directory());
+		let usedFor = "", startFor = "";
 		const update = () => {
-			start.hidden = state.phase !== "idle";
-			if (!start.hidden && !start.childElementCount) mount(start, startBlocks());
+			const sk = `${state.phase}|${state.conflict}`;
+			if (sk !== startFor) {
+				startFor = sk;
+				start.hidden = state.phase !== "idle";
+				if (!start.hidden) mount(start, state.conflict ? conflictBlock() : chooser());
+			}
 			steps.hidden = state.phase === "idle";
 			mount(steps, h("h3", null, "Boot"), ...(Object.keys(STEP_NAMES) as StepId[]).filter((id) => state.steps[id].state).map((id) => {
 				const st = state.steps[id];
@@ -184,14 +190,19 @@ const LOCAL_PAGES: Record<string, (el: HTMLElement) => Built> = {
 					st.state === "busy" && st.progress !== undefined ? h("progress", { max: 1, value: st.progress }) : null);
 			}),
 			state.tsLogin ? callout("🔐", "Tailscale needs you to log in: ", h("a", { href: state.tsLogin, target: "_blank", rel: "noopener" }, "open the login page")) : null);
-			const key = `${state.phase}|${state.endpoint}`;
+			const key = JSON.stringify([state.phase, state.endpoint, state.role, state.dbs, state.routes, state.bridge.connected, state.bridge.listening, state.tailcat.state, state.tabs.map((t) => [t.role, t.info.phase, t.info.dbs?.length])]);
 			if (state.phase === "running" && usedFor !== key) {
 				usedFor = key;
-				mount(use, h("h3", null, "Use it"),
-					callout("💡", state.mode === "local"
-						? h("span", null, "With the helper running, ", h("code", null, "source ~/.aws/emulator-unkernel/env.sh"), " in your app's shell and use AWS as usual. Or browse resources from the sidebar.")
-						: h("span", null, "From any device in your tailnet: endpoint ", h("code", null, state.endpoint ?? ""), ". Details on the Connect page.")),
-					codeBlock(envText()));
+				const how = state.role === "db"
+					? callout("💡", "Your apps and the main tab's console reach these databases through the main tab. Nothing to set up here.")
+					: state.mode === "tailscale"
+						? callout("💡", h("span", null, "From any device in your tailnet: endpoint ", h("code", null, state.endpoint ?? ""), ". Details on the ", h("a", { href: href("connect") }, "Connect"), " page."))
+						: state.bridge.connected
+							? callout("✅", h("span", null, "Helper paired: ", h("code", null, "source ~/.aws/unaws/env.sh"), " in your app's shell and use AWS as usual."))
+							: state.tailcat.state === "ready"
+								? callout("🐈", h("span", null, "tailcat is on: the address and commands are on the ", h("a", { href: href("connect") }, "Connect"), " page."))
+								: callout("💡", h("span", null, "Running in this tab. To let apps in, run the helper (", h("code", null, NPX), ") or start tailcat on the ", h("a", { href: href("connect") }, "Connect"), " page."));
+				mount(use, h("h3", null, "Use it"), how, state.role !== "db" ? codeBlock(envText()) : null, dbsBlock(), state.role === "main" ? tabsBlock() : null);
 			}
 		};
 		update();
@@ -200,29 +211,13 @@ const LOCAL_PAGES: Record<string, (el: HTMLElement) => Built> = {
 
 	connect(el) {
 		const body = h("div");
-		mount(el, pageHead("🔌", "Connect", "Point your app's AWS SDK or CLI at the emulator."), body);
+		mount(el, pageHead("🔌", "Connect", "Four ways for apps to reach this emulator, and the ports and databases they get."), body);
 		let shown = "";
 		const update = () => {
-			const key = `${state.phase}|${state.endpoint}|${state.bridge.connected}`;
+			const key = JSON.stringify([state.phase, state.mode, state.endpoint, state.conflict, state.role, state.bridge.connected, state.bridge.error, state.bridge.listening, state.bridge.total, state.tailcat, state.routes, state.tabs.map((t) => [t.role, t.info.phase, t.info.caPem?.length])]);
 			if (key === shown) return;
 			shown = key;
-			mount(body,
-				h("h3", null, "From this computer"),
-				h("p", null, "Run the helper. It listens on ", h("code", null, `127.0.0.1:${EMULATOR_PORT}`), ", opens this page paired, and writes ", h("code", null, "~/.aws/emulator-unkernel/env.sh"), "."),
-				codeBlock(NPX),
-				state.mode === "local" && state.bridge.wanted ? callout(state.bridge.connected ? "✅" : "⏳", state.bridge.connected ? "This tab is paired with the helper." : (state.bridge.error ?? "Waiting for the helper.")) : null,
-				h("h3", null, "Environment"),
-				codeBlock(envText()),
-				h("div", { class: "row" },
-					h("button", { class: "btn", type: "button", disabled: !state.started, on: { click: downloadCa } }, "Download ca.pem"),
-					h("span", { class: "muted" }, "The emulator's own self-signed certificate: trust it per app, never system-wide.")),
-				h("h3", null, "SDK notes"),
-				h("table", { class: "simple" },
-					h("tbody", null,
-						...[["AWS CLI, boto3, Go v2", "AWS_CA_BUNDLE"], ["JavaScript v3 (Node)", "NODE_EXTRA_CA_CERTS"], ["Java", "a trust store with ca.pem (-Djavax.net.ssl.trustStore)"], ["Rust, .NET", "SSL_CERT_FILE, for the test process only"]]
-							.map(([a, b]) => h("tr", null, h("td", null, a!), h("td", null, h("code", null, b!)))))),
-				toggle("Over Tailscale", h("p", null, "Start from a fresh page with “Over Tailscale” on Home. The tab joins your tailnet and the emulator binds its tailnet address, so any of your devices can use it."),
-					state.mode === "tailscale" && state.endpoint ? codeBlock(`export AWS_ENDPOINT_URL=${state.endpoint}`) : null));
+			mount(body, connectBody());
 		};
 		update();
 		return { update };
@@ -232,7 +227,7 @@ const LOCAL_PAGES: Record<string, (el: HTMLElement) => Built> = {
 		const pre = h("pre", { class: "log" });
 		const emu = h("pre", { class: "log" }, "Not loaded.");
 		const refresh = h("button", { class: "btn", type: "button", on: { click: async () => { emu.textContent = (await fetchEmulatorLog()) || "(empty)"; } } }, "Load emulator log");
-		mount(el, pageHead("📜", "Log"), h("h3", null, "This page"), pre, h("div", { class: "head-row" }, h("h3", null, "Emulator"), refresh), emu);
+		mount(el, pageHead("📜", "Log"), h("h3", null, "This tab"), pre, h("div", { class: "head-row" }, h("h3", null, "Emulator"), refresh), emu);
 		let n = 0;
 		const update = () => {
 			if (state.log.length === n) return;
@@ -263,7 +258,7 @@ const LOCAL_PAGES: Record<string, (el: HTMLElement) => Built> = {
 			h("h3", null, "About"),
 			h("p", { class: "muted" }, `AWS Emulator ${state.version ?? ""}, telemetry off. AWS Emulator is © Amazon (CC0-1.0; vendored code Apache-2.0; `, h("a", { href: "./image/THIRD_PARTY_LICENSES" }, "third-party licences"),
 				"). unkernel is MIT and GPL-2.0. glibc is LGPL-2.1, from Debian. subtls (TLS in the console) is MIT. Not affiliated with or endorsed by AWS. For testing only."),
-			h("p", null, h("a", { href: "https://github.com/englishcompiler/aws-emulator-unkernel" }, "Source on GitHub")));
+			h("p", null, h("a", { href: "https://github.com/englishcompiler/unaws" }, "Source on GitHub")));
 		return { update };
 	},
 };
@@ -275,48 +270,6 @@ function directory(): Node {
 		...CATEGORIES.map((cat) => h("div", { class: "dir-cat" }, h("div", { class: "nav-label" }, cat),
 			h("div", { class: "dir" }, ...SERVICES.filter((s) => s.category === cat).map((s) =>
 				h("a", { class: "dir-card", href: href(s.id) }, h("span", { class: "dir-icon" }, s.icon), h("span", null, h("b", null, s.title), h("span", { class: "muted" }, s.blurb))))))));
-}
-
-function startBlocks(): Node {
-	const key = h("input", { type: "password", autocomplete: "off", placeholder: "tskey-auth-… (empty: log in instead)" });
-	const host = h("input", { value: "aws-emulator", pattern: "[a-z0-9-]{1,63}" });
-	const eph = h("input", { type: "checkbox", checked: true });
-	return h("div", { class: "cards" },
-		h("div", { class: "card" },
-			h("h3", null, "💻 From this computer"),
-			h("p", null, "A small helper carries your app's connections into this tab. In a terminal:"),
-			codeBlock(NPX),
-			h("p", { class: "muted" }, "It opens this page already paired and the emulator starts by itself. Node 20 or later."),
-			h("button", { class: "btn subtle", type: "button", on: { click: () => void boot({ kind: "local", bridge: null }) } }, "Start without the helper")),
-		h("form", { class: "card", on: { submit: (e) => { e.preventDefault(); void boot({ kind: "tailscale", authKey: key.value.trim(), hostname: host.value.trim() || "aws-emulator", ephemeral: eph.checked }); } } },
-			h("h3", null, "🛰️ Over Tailscale"),
-			h("p", null, "This tab joins your tailnet as a device; apps on any of your devices reach it at its Tailscale address."),
-			h("label", null, "Auth key", key), h("label", null, "Device name", host),
-			h("label", { class: "inline" }, eph, "Ephemeral: remove the device when this tab closes"),
-			h("button", { class: "btn primary", type: "submit" }, "Start with Tailscale")));
-}
-
-function envText(): string {
-	const local = state.mode !== "tailscale";
-	const endpoint = state.endpoint ?? `https://127.0.0.1:${EMULATOR_PORT}`;
-	const ca = local ? "~/.aws/emulator-unkernel/ca.pem" : "~/Downloads/aws-emulator-ca.pem";
-	return [
-		`export AWS_ENDPOINT_URL=${endpoint}`,
-		`export AWS_CA_BUNDLE=${ca} NODE_EXTRA_CA_CERTS=${ca}`,
-		`export AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test`,
-		`export AWS_REGION=us-east-1 AWS_DEFAULT_REGION=us-east-1`,
-		`export AWS_EC2_METADATA_DISABLED=true AWS_DISABLE_HOST_PREFIX_INJECTION=true`,
-		`aws s3 ls`,
-	].join("\n");
-}
-
-function downloadCa() {
-	if (!state.started) return;
-	const a = document.createElement("a");
-	a.href = URL.createObjectURL(new Blob([state.started.caPem], { type: "application/x-pem-file" }));
-	a.download = "aws-emulator-ca.pem";
-	a.click();
-	setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
 /** For console/views.ts: the running machine and what it needs to connect. */

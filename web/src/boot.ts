@@ -1,25 +1,34 @@
-// Boot unkernel with the emulator image, start AWS Emulator, and connect it
-// to apps on this computer (bridge helper) or over Tailscale. Reports only
-// to the store: the UI may be closed (or never drawn) while this runs.
+// Boot unkernel with the emulator image, start AWS Emulator, and connect it:
+// to apps on this computer (helper), anywhere (tailcat, Tailscale), and to
+// the other unaws tabs (mesh.ts). Reports only to the store: the UI may be
+// closed (or never drawn) while this runs.
 
 import { createKernel, type KernelHandle, type TailscaleEvent } from "unkernel";
 import { openImage, pruneCache, type PackProgress } from "./bootpack.ts";
 import { startEmulator, emulatorLog, EMULATOR_PORT, type Started } from "./emulator.ts";
-import { startBridge } from "./bridge.ts";
+import { startBridge, helperSession, type HelperHello, type Route, type Control } from "./bridge.ts";
 import { saveQuickstart, loadQuickstart, dropQuickstart } from "./quickstart.ts";
-import { update, log, step, state, markActivity, onActivity } from "./store.ts";
+import { update, log, step, state, markActivity, onActivity, subscribe } from "./store.ts";
+import { getMesh, DB_SERVICES, type TabInfo } from "./mesh.ts";
+import { pipeSocks, type Sock } from "./portsocket.ts";
+import type { AwsClient } from "./console/client.ts";
 
 const PACKS_URL = new URL("./image/packs.json", location.href).href;
 const MEMORY_MIB = 1024;
+/** Where apps reach a databases tab's own AWS API (RDS, ElastiCache calls). */
+export const DB_API_PORT = 9296;
 const secs = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 const mb = (n: number) => `${(n / 1e6).toFixed(1)} MB`;
 
-export type Mode = { kind: "local"; bridge: { port: number; token: string } | null } | { kind: "tailscale"; authKey: string; hostname: string; ephemeral: boolean };
+export type Mode =
+	| { kind: "local"; bridge: { port: number; token: string } | null; tailcat?: boolean }
+	| { kind: "tailscale"; authKey: string; hostname: string; ephemeral: boolean };
 
 let machine: KernelHandle | null = null;
 let imageTag = "";
 export const getMachine = () => machine;
 export const fetchEmulatorLog = () => (machine ? emulatorLog(machine, 300) : Promise.resolve(""));
+const quickTag = () => (state.role === "db" ? `${imageTag}-db` : imageTag);
 let saving: Promise<void> | null = null;
 export const saveState = async (why = "saved the current state") => {
 	if (!machine || !state.started || state.mode !== "local") return;
@@ -27,7 +36,7 @@ export const saveState = async (why = "saved the current state") => {
 	update((s) => { s.saving = true; });
 	saving = (async () => {
 		try {
-			const m = await saveQuickstart(machine!, { image: imageTag, version: state.started!.version, caPem: state.started!.caPem });
+			const m = await saveQuickstart(machine!, { image: quickTag(), version: state.started!.version, caPem: state.started!.caPem });
 			update((s) => { s.savedAt = Date.now(); });
 			log(`${why} (${mb(m.bytes)}): the next visit resumes with it`);
 		} catch (e) { log(`state not saved: ${(e as Error).message}`); }
@@ -36,10 +45,10 @@ export const saveState = async (why = "saved the current state") => {
 	return saving;
 };
 
-// Auto-save: after activity (helper traffic, console changes), once things
+// Auto-save: after activity (app traffic, console changes), once things
 // have been quiet for a while, and when the tab is hidden. Off with the
 // Settings switch (remembered on this browser).
-const AUTOSAVE_KEY = "aws-emulator-autosave";
+const AUTOSAVE_KEY = "unaws-autosave";
 const AUTOSAVE_QUIET_MS = 5000;
 export const autosaveOn = () => { try { return localStorage.getItem(AUTOSAVE_KEY) !== "off"; } catch { return true; } };
 export const setAutosave = (on: boolean) => { try { on ? localStorage.removeItem(AUTOSAVE_KEY) : localStorage.setItem(AUTOSAVE_KEY, "off"); } catch {} };
@@ -62,12 +71,130 @@ function armAutosave() {
 }
 export const freshStart = () => void dropQuickstart().then(() => location.reload());
 
+// ---------------------------------------------------------------- the AWS client (console, database discovery)
+let client: AwsClient | null = null;
+let ownClient: AwsClient | null = null;
+/** The page's own AWS client, once the emulator runs (RDS and ElastiCache go to a databases tab when one is open). */
+export const clientNow = () => client;
+/** A client for this tab's emulator only (never routed to another tab): what this machine runs. */
+async function ensureOwnClient(): Promise<AwsClient | null> {
+	if (ownClient) return ownClient;
+	if (!machine || !state.started) return null;
+	const { AwsClient } = await import("./console/client.ts");
+	ownClient = new AwsClient(machine as unknown as { connect(p: number): Promise<unknown> }, state.started.caPem, state.started.credentials);
+	return ownClient;
+}
+async function ensureClient(): Promise<AwsClient | null> {
+	if (client) return client;
+	if (!machine || !state.started) return null;
+	const { AwsClient } = await import("./console/client.ts");
+	const m = machine, st = state.started;
+	client = new AwsClient(m as unknown as { connect(p: number): Promise<unknown> }, st.caPem, st.credentials, (service) => {
+		if (state.role !== "main" || !DB_SERVICES.includes(service)) return null;
+		const db = dbTab();
+		const mesh = getMesh();
+		return db && mesh && db.info.caPem ? { vm: mesh.connectable("db"), caPem: db.info.caPem, credentials: db.info.credentials } : null;
+	});
+	(globalThis as Record<string, unknown>).awsConsole = client;   // for the browser console: awsConsole.json(...), .rest(...)
+	update(() => {});
+	return client;
+}
+
+const dbTab = () => state.tabs.find((t) => t.role === "db" && t.info.phase === "running");
+
+// ---------------------------------------------------------------- routes: what this tab serves to apps
+const engine = (e: string) => ({ postgres: "PostgreSQL", mysql: "MySQL", mariadb: "MariaDB", redis: "Redis", valkey: "Valkey", memcached: "Memcached" } as Record<string, string>)[e] ?? e;
+
+function computeRoutes(): Route[] {
+	const r: Route[] = [{ port: EMULATOR_PORT, label: "AWS API", kind: "api", tab: "main", guest: EMULATOR_PORT }];
+	const db = dbTab();
+	if (db) r.push({ port: DB_API_PORT, label: "AWS API (databases tab)", kind: "api", tab: "db", guest: EMULATOR_PORT });
+	for (const d of state.dbs) r.push({ port: d.port, label: `${engine(d.engine)} ${d.id}`, kind: "db", tab: "main", guest: d.port });
+	for (const d of db?.info.dbs ?? []) if (!r.some((x) => x.port === d.port)) r.push({ port: d.port, label: `${engine(d.engine)} ${d.id} (databases tab)`, kind: "db", tab: "db", guest: d.port });
+	return r;
+}
+
+/** A socket to the route on that port (from the helper or tailcat), or null when there is none. */
+export function openRoute(port: number): Promise<Sock> | null {
+	const r = state.routes.find((x) => x.port === port);
+	if (!r || !machine) return null;
+	markActivity();
+	if (r.tab === "main") return machine.connect(r.guest) as Promise<Sock>;
+	const mesh = getMesh();
+	return mesh ? mesh.connect("db", r.guest) : null;
+}
+
+function hello(): HelperHello {
+	const st = state.started!;
+	const db = dbTab();
+	return {
+		version: st.version, region: "us-east-1", credentials: st.credentials,
+		cas: [st.caPem],
+		apis: [{ port: EMULATOR_PORT, services: null }, ...(db?.info.caPem ? [{ port: DB_API_PORT, services: DB_SERVICES, caPem: db.info.caPem }] : [])],
+		routes: state.routes.map(({ port, label }) => ({ port, label })),
+	};
+}
+
+const helperLinks = new Set<{ refresh(): void }>();
+function refreshRoutes() {
+	const next = computeRoutes();
+	if (JSON.stringify(next) === JSON.stringify(state.routes)) return;
+	const added = next.filter((r) => !state.routes.some((x) => x.port === r.port));
+	update((s) => { s.routes = next; });
+	for (const r of added) if (r.port !== EMULATOR_PORT) log(`route: ${r.label} on port ${r.port}`);
+	for (const l of helperLinks) l.refresh();
+}
+
+// What other tabs see of this one, and connections they open into it.
+function publishInfo() {
+	const st = state.started;
+	const info: TabInfo = { phase: state.phase, version: st?.version, caPem: st?.caPem, credentials: st?.credentials, dbs: state.dbs };
+	getMesh()?.setInfo(info);
+}
+export function onMeshIncoming(port: number, sock: Sock) {
+	if (!machine) return sock.close();
+	markActivity();
+	(machine.connect(port) as Promise<Sock>).then((g) => pipeSocks(sock, g)).catch(() => sock.close());
+}
+
+// ---------------------------------------------------------------- tailcat
+let tailcatStarted = false;
+export async function startTailcatNow() {
+	if (tailcatStarted || state.phase !== "running" || state.mode !== "local") return;
+	tailcatStarted = true;
+	update((s) => { s.tailcat = { ...s.tailcat, state: "starting", error: undefined }; });
+	log("tailcat: loading (about 6 MB, once) and joining the relay network");
+	try {
+		const { startTailcat } = await import("./tailcat.ts");
+		const tc = await startTailcat({
+			openRoute, log,
+			onConnCount: (open, total) => { if (total !== state.tailcat.total) markActivity(); update((s) => { s.tailcat.open = open; s.tailcat.total = total; }); },
+			onHelper: (link) => {
+				const ctl: Control = { send: (m) => link.send(m), onmessage: null };
+				link.onmessage = (m) => ctl.onmessage?.(m);
+				const sess = helperSession(ctl, hello, (_map, where) => { log(`tailcat: a helper connected${where ? ` (files in ${where} on its machine)` : ""}`); update((s) => { s.tailcat.helper = true; }); }, log);
+				helperLinks.add(sess);
+				void link.closed.then(() => { helperLinks.delete(sess); update((s) => { s.tailcat.helper = helperLinks.size > 0 && s.tailcat.helper; }); log("tailcat: a helper disconnected"); });
+			},
+		});
+		update((s) => { s.tailcat = { ...s.tailcat, state: "ready", addr: tc.addr }; });
+		log("tailcat: ready; the address is on the Connect page");
+	} catch (e) {
+		tailcatStarted = false;
+		update((s) => { s.tailcat = { ...s.tailcat, state: "failed", error: (e as Error).message }; });
+		log(`tailcat failed: ${(e as Error).message}`);
+	}
+}
+export const newTailcatAddress = () => { try { localStorage.removeItem("unaws-tailcat-key"); } catch {} location.reload(); };
+
+// ---------------------------------------------------------------- boot
 let booted = false;
 export async function boot(mode: Mode) {
 	if (booted) return;
 	booted = true;
 	const t0 = performance.now();
-	update((s) => { s.phase = "starting"; s.mode = mode.kind; s.bridge.wanted = mode.kind === "local" && !!mode.bridge; });
+	update((s) => { s.phase = "starting"; s.mode = mode.kind; s.conflict = false; s.bridge.wanted = mode.kind === "local" && !!mode.bridge; });
+	publishInfo();
 
 	try {
 		// 1. The image: parts read lazily over HTTP, packs streamed (or from cache).
@@ -93,7 +220,7 @@ export async function boot(mode: Mode) {
 		// (local mode); Tailscale mode boots fresh with a tailnet-only network.
 		step("kernel", "busy", "loading");
 		const kt = performance.now();
-		const quick = mode.kind === "local" && !new URLSearchParams(location.search).has("fresh") ? await loadQuickstart(imageTag) : null;
+		const quick = mode.kind === "local" && !new URLSearchParams(location.search).has("fresh") ? await loadQuickstart(quickTag()) : null;
 		let tsResolve!: (addr: string) => void, tsReject!: (e: Error) => void;
 		const tsAddress = new Promise<string>((res, rej) => { tsResolve = res; tsReject = rej; });
 		let vm: KernelHandle | null = null;
@@ -121,7 +248,7 @@ export async function boot(mode: Mode) {
 			} : {}),
 		});
 		machine = vm;
-		vm.exited.then((r) => { update((s) => { s.phase = "stopped"; }); log(`the machine stopped: ${JSON.stringify(r)}`); });
+		vm.exited.then((r) => { update((s) => { s.phase = "stopped"; }); publishInfo(); log(`the machine stopped: ${JSON.stringify(r)}`); });
 		await vm.exec("true");
 		step("kernel", "done", `${secs(performance.now() - kt)}${resumed ? " · resumed" : ""}`);
 
@@ -147,7 +274,7 @@ export async function boot(mode: Mode) {
 			if (mode.kind === "local") {
 				const s = started, m = vm;
 				// After the packs, so the snapshot doesn't compete with them.
-				void Promise.all(Object.values(opened.tiers)).then(() => saveQuickstart(m, { image: imageTag, version: s.version, caPem: s.caPem }))
+				void Promise.all(Object.values(opened.tiers)).then(() => saveQuickstart(m, { image: quickTag(), version: s.version, caPem: s.caPem }))
 					.then((q) => { update((st) => { st.savedAt = Date.now(); }); log(`saved a quick start (${mb(q.bytes)}): later visits resume in a second or two`); })
 					.catch((e) => log(`no quick start saved: ${(e as Error).message}`));
 			}
@@ -159,27 +286,47 @@ export async function boot(mode: Mode) {
 			s.phase = "running"; s.started = started!; s.version = started!.version; s.resumed = resumed; s.readySeconds = readySeconds; s.bind = bind;
 			s.endpoint = `https://${bind}:${EMULATOR_PORT}`;
 		});
-
+		publishInfo();
 		if (mode.kind === "local") armAutosave();
 
-		// 5. The connection.
-		if (mode.kind === "local") {
-			if (!mode.bridge) step("conn", "skip", "no helper: run the npx command to connect apps");
-			else {
+		// 5. Databases and routes: what apps can reach through this tab.
+		await ensureClient();
+		const { watchDbs } = await import("./dbs.ts");
+		// This machine's databases only: the databases tab reports its own.
+		watchDbs(ensureOwnClient, onActivity, (dbs) => {
+			const before = new Set(state.dbs.map((d) => `${d.id}:${d.port}`));
+			for (const d of dbs) if (!before.has(`${d.id}:${d.port}`) && d.status === "available") log(`database ${d.id} (${d.engine}) listens on port ${d.port}`);
+			update((s) => { s.dbs = dbs; });
+			publishInfo();
+			refreshRoutes();
+		});
+		refreshRoutes();
+		let rosterKey = "";
+		subscribe(() => {
+			const k = JSON.stringify(state.tabs.map((t) => [t.role, t.info.phase, t.info.caPem?.length, t.info.dbs]));
+			if (k !== rosterKey) { rosterKey = k; refreshRoutes(); }
+		});
+
+		// 6. The connection to your apps (the main tab only).
+		if (state.role === "db") step("conn", "done", "databases tab: the main tab carries the connections");
+		else if (mode.kind === "local") {
+			if (mode.bridge) {
 				step("conn", "busy", "pairing with the helper");
-				startBridge({
-					port: mode.bridge.port, token: mode.bridge.token, vm, log,
-					hello: { version: started.version, caPem: started.caPem, credentials: started.credentials, region: "us-east-1" },
-					onState: (b) => {
-						if (b.total !== state.bridge.total || b.bytesIn !== state.bridge.bytesIn) markActivity();
-						update((s) => { s.bridge = { ...b, wanted: true }; });
-						step("conn", b.connected ? "done" : "fail", b.connected ? `helper paired · ${b.total} connections · ${mb(b.bytesIn)} in, ${mb(b.bytesOut)} out` : (b.error ?? "not paired"));
+				const b = startBridge({
+					port: mode.bridge.port, token: mode.bridge.token, log, hello, openRoute,
+					onState: (bs) => {
+						if (bs.total !== state.bridge.total || bs.bytesIn !== state.bridge.bytesIn) markActivity();
+						update((s) => { s.bridge = { ...bs, wanted: true }; });
+						step("conn", bs.connected ? "done" : "fail", bs.connected ? `helper paired · ${bs.total} connections · ${mb(bs.bytesIn)} in, ${mb(bs.bytesOut)} out` : (bs.error ?? "not paired"));
 					},
 				});
-			}
+				helperLinks.add(b);
+			} else if (!mode.tailcat) step("conn", "skip", "no helper: pick a way to connect on the Connect page");
+			if (mode.tailcat) { step("conn", "busy", "tailcat"); await startTailcatNow(); step("conn", state.tailcat.state === "ready" ? "done" : "fail", state.tailcat.state === "ready" ? "tailcat ready" : (state.tailcat.error ?? "tailcat failed")); }
 		} else step("conn", "done", `tailnet ${bind}:${EMULATOR_PORT}`);
 	} catch (e) {
 		update((s) => { s.phase = "failed"; s.problem = (e as Error).message.split("\n")[0]; });
+		publishInfo();
 		log(`error: ${(e as Error).stack ?? e}`);
 		for (const [id, st] of Object.entries(state.steps)) if (st.state === "busy") step(id as keyof typeof state.steps, "fail", (e as Error).message.split("\n")[0]);
 	}

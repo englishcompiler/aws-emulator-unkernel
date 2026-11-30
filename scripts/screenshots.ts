@@ -4,7 +4,7 @@
 import { chromium } from "playwright";
 import { mkdirSync } from "node:fs";
 
-const SITE = process.argv[2] ?? "https://englishcompiler.github.io/aws-emulator-unkernel/";
+const SITE = process.argv[2] ?? "https://englishcompiler.github.io/unaws/";
 const browser = await chromium.launch();
 const ctx = await browser.newContext({ viewport: { width: 1280, height: 760 }, deviceScaleFactor: 2, colorScheme: "dark" });
 const page = await ctx.newPage();
@@ -12,7 +12,7 @@ const log = (m: string) => console.error(`[shots] ${m}`);
 mkdirSync("docs/img", { recursive: true });
 
 await page.goto(`${SITE}#/home`);
-await page.locator("button", { hasText: "Start without the helper" }).click();
+await page.locator("button", { hasText: "Start in this tab" }).click();
 await page.waitForFunction(() => /Running/.test(document.querySelector(".top-status")?.textContent ?? ""), null, { timeout: 180_000 });
 await page.evaluate(() => { location.hash = "#/s3"; });
 await page.waitForFunction(() => (globalThis as Record<string, unknown>).awsConsole, null, { timeout: 30_000 });

@@ -2363,7 +2363,7 @@ async function ecdsaVerify(sb, publicKey, signedData, namedCurve, hash) {
 
 // src/tls/verifyCerts.ts
 async function verifyCerts(host, certs, rootCertsDatabase, requireServerTlsExtKeyUsage = true, requireDigitalSigKeyUsage = true) {
-  // PATCH (aws-emulator-unkernel): certificate pinning. With { pinned: DER }
+  // PATCH (unaws): certificate pinning. With { pinned: DER }
   // the server's certificate must be exactly that one (and valid now); the
   // CertificateVerify check before this proves the server holds its key.
   if (rootCertsDatabase && rootCertsDatabase.pinned instanceof Uint8Array) {

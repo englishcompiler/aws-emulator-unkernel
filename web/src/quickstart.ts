@@ -10,7 +10,7 @@
 
 import { encodeSnapshot, decodeSnapshot, type KernelSnapshot } from "unkernel";
 
-const CACHE = "aws-emulator-quickstart";
+const CACHE = "unaws-quickstart";
 
 export interface QuickstartMeta {
 	/** The image it was saved with (packs.json image.file). */
@@ -39,8 +39,8 @@ export async function saveQuickstart(vm: Snapshotter, meta: Omit<QuickstartMeta,
 	const cache = await caches.open(CACHE);
 	await cache.put(key(meta.image, "snap"), new Response(gz));
 	await cache.put(key(meta.image, "meta"), Response.json(full));
-	// Snapshots of other images are of no use any more.
-	for (const k of await cache.keys()) if (!k.url.includes(`/quickstart/${meta.image}.`)) await cache.delete(k);
+	// Snapshots of other images are of no use any more (each tab role keeps its own: "<image>-db").
+	for (const k of await cache.keys()) if (!k.url.includes(`/quickstart/${meta.image.split("-")[0]}`)) await cache.delete(k);
 	return full;
 }
 

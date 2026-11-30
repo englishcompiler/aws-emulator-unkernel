@@ -1,24 +1,33 @@
-// The page's side of bridge/aws-emulator-bridge.mjs: a control WebSocket to
-// the helper on 127.0.0.1, and for each app connection the helper announces,
-// a WebSocket of its own piped into the emulator through vm.connect().
+// The page's side of the helper (bridge/unaws-helper.mjs). A control channel
+// tells the helper which ports to open on your computer (the route table:
+// the AWS API, each database, the databases tab's API) and what to write in
+// its env files; for each app connection the helper announces, the page opens
+// a socket to that route and carries the bytes.
+//
+// Two transports, same messages: a local WebSocket (helper on this computer,
+// one WebSocket per connection), or tailcat (helper on any machine, every
+// connection multiplexed over one tailcat connection: see tailcat.ts).
 
-import { EMULATOR_PORT } from "./emulator.ts";
+import { pipeSocks, type Sock } from "./portsocket.ts";
 
-interface GuestSocket { readable: ReadableStream<Uint8Array>; writable: WritableStream<Uint8Array>; close(): void }
-export interface Connectable { connect(port: number): Promise<unknown> }
-
-export interface BridgeHello { version: string; caPem: string; credentials?: { accessKeyId: string; secretAccessKey: string }; region: string }
-
-export interface BridgeOptions {
-	port: number;
-	token: string;
-	vm: Connectable;
-	hello: BridgeHello;
-	onState?: (s: BridgeState) => void;
-	log?: (m: string) => void;
+export interface Route { port: number; label: string; kind: "api" | "db"; tab: "main" | "db"; guest: number }
+export interface HelperHello {
+	version: string;
+	/** Every emulator's certificate (the helper writes them all into ca.pem). */
+	cas: string[];
+	credentials?: { accessKeyId: string; secretAccessKey: string };
+	region: string;
+	/**
+	 * API endpoints: services null = the default endpoint, else AWS_ENDPOINT_URL_<SERVICE> for those.
+	 * caPem: offer it as plain HTTP and let the helper do TLS with this certificate (a second
+	 * emulator's certificate has the same name as the first's, which one CA bundle can't hold).
+	 */
+	apis: { port: number; services: string[] | null; caPem?: string }[];
+	routes: { port: number; label: string }[];
 }
+export interface LinkState { connected: boolean; open: number; total: number; bytesIn: number; bytesOut: number; error?: string; listening: Record<number, number>; where?: string }
 
-export interface BridgeState { connected: boolean; open: number; total: number; bytesIn: number; bytesOut: number; error?: string }
+export interface Control { send(m: unknown): void; onmessage: ((m: any) => void) | null }
 
 /** Read #bridge=PORT&token=TOKEN from the page's URL (the link the helper opens). */
 export function bridgeFromHash(hash = location.hash): { port: number; token: string } | null {
@@ -27,58 +36,75 @@ export function bridgeFromHash(hash = location.hash): { port: number; token: str
 	return port > 0 && port < 65536 && token ? { port, token } : null;
 }
 
-export function startBridge({ port, token, vm, hello, onState = () => {}, log = () => {} }: BridgeOptions): { stop(): void } {
+/** What both transports do on their control channel. */
+export function helperSession(ctl: Control, hello: () => HelperHello, onListening: (map: Record<number, number>, where?: string) => void, log: (m: string) => void) {
+	ctl.onmessage = (m: { type: string; ports?: Record<string, number>; message?: string; where?: string }) => {
+		if (m.type === "listening") onListening(Object.fromEntries(Object.entries(m.ports ?? {}).map(([k, v]) => [Number(k), v])), m.where);
+		else if (m.type === "log") log(`helper: ${m.message}`);
+	};
+	const send = () => ctl.send({ type: "hello", ...hello() });
+	send();
+	return { refresh: send };
+}
+
+function wsSock(ws: WebSocket, early: ArrayBuffer[]): Sock {
+	let ctrl!: ReadableStreamDefaultController<Uint8Array>;
+	const readable = new ReadableStream<Uint8Array>({ start(c) { ctrl = c; for (const b of early.splice(0)) c.enqueue(new Uint8Array(b)); } });
+	ws.onmessage = (e) => { try { ctrl.enqueue(new Uint8Array(e.data as ArrayBuffer)); } catch {} };
+	const end = () => { try { ctrl.close(); } catch {} };
+	ws.addEventListener("close", end);
+	ws.addEventListener("error", end);
+	const writable = new WritableStream<Uint8Array>({
+		async write(c) {
+			// The WebSocket API has no backpressure: hold while a lot is queued.
+			while (ws.bufferedAmount > 8 << 20 && ws.readyState === WebSocket.OPEN) await new Promise((r) => setTimeout(r, 5));
+			if (ws.readyState !== WebSocket.OPEN) throw new Error("closed");
+			ws.send(c);
+		},
+		close() { ws.close(); },
+		abort() { ws.close(); },
+	});
+	return { readable, writable, close: () => { try { ws.close(); } catch {} } };
+}
+
+export interface BridgeOptions {
+	port: number;
+	token: string;
+	hello: () => HelperHello;
+	openRoute(port: number): Promise<Sock> | null;
+	onState?: (s: LinkState) => void;
+	log?: (m: string) => void;
+}
+
+export function startBridge({ port, token, hello, openRoute, onState = () => {}, log = () => {} }: BridgeOptions): { stop(): void; refresh(): void } {
 	const base = `ws://127.0.0.1:${port}`;
 	const q = `token=${encodeURIComponent(token)}`;
-	const state: BridgeState = { connected: false, open: 0, total: 0, bytesIn: 0, bytesOut: 0 };
+	const state: LinkState = { connected: false, open: 0, total: 0, bytesIn: 0, bytesOut: 0, listening: {} };
 	const emit = () => onState({ ...state });
 	let stopped = false, control: WebSocket | null = null, retry = 1000;
+	let session: { refresh(): void } | null = null;
 
-	const carry = async (id: number) => {
+	const carry = async (id: number, routePort: number) => {
 		const ws = new WebSocket(`${base}/conn?${q}&id=${id}`);
 		ws.binaryType = "arraybuffer";
-		state.open++; state.total++; emit();
 		const early: ArrayBuffer[] = [];
-		let writer: WritableStreamDefaultWriter<Uint8Array> | null = null;
-		let guest: GuestSocket | null = null;
-		let done = false;
-		const finish = () => {
-			if (done) return;
-			done = true;
-			state.open--; emit();
-			try { ws.close(); } catch {}
-			writer?.close().catch(() => {});
-			guest?.close();
-		};
-		ws.onmessage = (e) => {
-			const b = e.data as ArrayBuffer;
-			state.bytesIn += b.byteLength;
-			if (writer) writer.write(new Uint8Array(b)).catch(finish);
-			else early.push(b);
-		};
-		ws.onclose = finish;
-		ws.onerror = finish;
+		ws.onmessage = (e) => early.push(e.data as ArrayBuffer);
+		state.open++; state.total++; emit();
 		try {
-			guest = (await vm.connect(EMULATOR_PORT)) as GuestSocket;
+			const target = openRoute(routePort);
+			if (!target) throw new Error(`no route for port ${routePort}`);
+			const t = await target;
+			await new Promise<void>((res, rej) => {
+				if (ws.readyState === WebSocket.OPEN) return res();
+				ws.addEventListener("open", () => res(), { once: true });
+				ws.addEventListener("close", () => rej(new Error("helper closed it")), { once: true });
+			});
+			await pipeSocks(wsSock(ws, early), t, (a, b) => { state.bytesIn += a; state.bytesOut += b; });
 		} catch (e) {
-			log(`connection ${id}: the emulator refused it (${(e as Error).message})`);
-			return finish();
+			log(`connection ${id} (port ${routePort}): ${(e as Error).message}`);
+			try { ws.close(); } catch {}
 		}
-		writer = guest.writable.getWriter();
-		for (const b of early.splice(0)) writer.write(new Uint8Array(b)).catch(finish);
-		await new Promise<void>((res) => { if (ws.readyState === WebSocket.OPEN) res(); else ws.addEventListener("open", () => res(), { once: true }); ws.addEventListener("close", () => res(), { once: true }); });
-		const reader = guest.readable.getReader();
-		try {
-			for (;;) {
-				const { done: eof, value } = await reader.read();
-				if (eof || ws.readyState !== WebSocket.OPEN) break;
-				// The WebSocket API has no backpressure: hold while a lot is queued.
-				while (ws.bufferedAmount > 8 << 20 && ws.readyState === WebSocket.OPEN) await new Promise((r) => setTimeout(r, 5));
-				ws.send(value);
-				state.bytesOut += value.length;
-			}
-		} catch {}
-		finish();
+		state.open--; emit();
 	};
 
 	/**
@@ -101,23 +127,26 @@ export function startBridge({ port, token, vm, hello, onState = () => {}, log = 
 		const ws = new WebSocket(`${base}/control?${q}`);
 		control = ws;
 		const hint = setTimeout(() => void lnaHint(ws), 2500);
+		const ctl: Control = { send: (m) => ws.send(JSON.stringify(m)), onmessage: null };
 		ws.onopen = () => {
 			clearTimeout(hint);
 			retry = 1000;
 			state.connected = true; state.error = undefined; emit();
-			ws.send(JSON.stringify({ type: "hello", ...hello }));
-			log("paired with the bridge helper");
+			session = helperSession(ctl, hello, (map) => { state.listening = map; emit(); }, log);
+			log("paired with the helper");
 		};
 		ws.onmessage = (e) => {
-			let m: { type: string; id?: number };
+			let m: { type: string; id?: number; port?: number };
 			try { m = JSON.parse(String(e.data)); } catch { return; }
-			if (m.type === "open" && typeof m.id === "number") void carry(m.id);
+			if (m.type === "open" && typeof m.id === "number") void carry(m.id, m.port ?? 9297);
+			else ctl.onmessage?.(m);
 		};
 		ws.onclose = (e) => {
 			clearTimeout(hint);
 			if (control !== ws) return;
+			session = null;
 			state.connected = false;
-			state.error = e.code === 4000 ? "another page took over the bridge" : "bridge helper not reachable";
+			state.error = e.code === 4000 ? "another page took over the helper" : "helper not reachable";
 			emit();
 			if (e.code === 4000 || stopped) return;
 			setTimeout(connect, retry);
@@ -125,5 +154,5 @@ export function startBridge({ port, token, vm, hello, onState = () => {}, log = 
 		};
 	};
 	connect();
-	return { stop() { stopped = true; control?.close(); } };
+	return { stop() { stopped = true; control?.close(); }, refresh() { session?.refresh(); } };
 }

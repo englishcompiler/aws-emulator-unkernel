@@ -40,6 +40,9 @@ const s = (x: unknown) => (x === undefined || x === null ? "" : typeof x === "ob
 const when = (x: unknown) => { if (x === undefined || x === "") return ""; const n = Number(x); const d = isNaN(n) ? new Date(String(x)) : new Date(n < 1e12 ? n * 1000 : n); return isNaN(+d) ? s(x) : d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }); };
 const b64 = (text: string) => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
 const unb64 = (b: string) => { try { return new TextDecoder().decode(Uint8Array.from(atob(b), (ch) => ch.charCodeAt(0))); } catch { return b; } };
+/** A query-protocol list: <Things><Thing/>…</Things> (or <member>), one or many. */
+const listOf = (x: unknown, tag: string): Record<string, unknown>[] => Array.isArray(x) ? x : arr((x as Record<string, unknown> | undefined)?.[tag]);
+const endpoint = (e: unknown) => { const o = e as Record<string, unknown> | undefined; return o?.Port ? `${s(o.Address) || "127.0.0.1"}:${s(o.Port)}` : ""; };
 const parseJson = (t: string, what: string) => { try { return JSON.parse(t || "{}"); } catch { throw new Error(`${what} is not valid JSON`); } };
 
 // ---------------------------------------------------------------- a tiny zip writer (Lambda code)
@@ -295,6 +298,40 @@ export const SPECS: Record<string, Spec> = {
 			remove: (c, id) => q(c, "monitoring", "2010-08-01")("DeleteAlarms", { "AlarmNames.member.1": id }),
 		},
 	] },
+
+	rds: { kinds: [{
+		id: "instances", title: "DB instances", singular: "DB instance", icon: "🐘", columns: ["Engine", "Status", "Endpoint"],
+		hint: "Each instance is a database engine in the emulator (it speaks the PostgreSQL or MySQL protocol), on the port its Endpoint shows. The helper or tailcat makes that same port work on your computer: connect with sslmode=require.",
+		list: async (c) => listOf((await q(c, "rds", "2014-10-31")("DescribeDBInstances")).DBInstances, "DBInstance").map((d) => ({ id: s(d.DBInstanceIdentifier), name: s(d.DBInstanceIdentifier),
+			cols: { Engine: `${s(d.Engine)} ${s(d.EngineVersion)}`.trim(), Status: s(d.DBInstanceStatus), Endpoint: endpoint(d.Endpoint) } })),
+		create: { fields: [
+			{ name: "DBInstanceIdentifier", label: "Name", required: true, placeholder: "app-db" },
+			{ name: "Engine", label: "Engine", type: "select", options: ["postgres", "mysql", "mariadb"], value: "postgres" },
+			{ name: "MasterUsername", label: "Master user", value: "app", required: true },
+			{ name: "MasterUserPassword", label: "Master password (8+ characters)", type: "password", value: "app-secret-1", required: true },
+			{ name: "DBName", label: "Database name", value: "app" },
+		], run: (c, v) => q(c, "rds", "2014-10-31")("CreateDBInstance", { DBInstanceIdentifier: v.DBInstanceIdentifier!, Engine: v.Engine!, MasterUsername: v.MasterUsername!, MasterUserPassword: v.MasterUserPassword!, DBInstanceClass: "db.t3.micro", AllocatedStorage: "20", ...(v.DBName ? { DBName: v.DBName } : {}) }) },
+		describe: async (c, id) => listOf((await q(c, "rds", "2014-10-31")("DescribeDBInstances", { DBInstanceIdentifier: id })).DBInstances, "DBInstance")[0],
+		remove: (c, id) => q(c, "rds", "2014-10-31")("DeleteDBInstance", { DBInstanceIdentifier: id, SkipFinalSnapshot: "true" }),
+		actions: [{ label: "Connection command", run: async (c, id) => {
+			const d = listOf((await q(c, "rds", "2014-10-31")("DescribeDBInstances", { DBInstanceIdentifier: id })).DBInstances, "DBInstance")[0] ?? {};
+			const port = s((d.Endpoint as Record<string, unknown> | undefined)?.Port), e = s(d.Engine);
+			return { command: /postgres/.test(e) ? `psql "host=127.0.0.1 port=${port} user=${s(d.MasterUsername)} dbname=${s(d.DBName) || "postgres"} sslmode=require"` : `mysql -h 127.0.0.1 -P ${port} -u ${s(d.MasterUsername)} -p --ssl-mode=REQUIRED`, note: "Run it where the helper (or tailcat forward) runs." };
+		} }],
+	}] },
+
+	elasticache: { kinds: [{
+		id: "clusters", title: "Cache clusters", singular: "cache cluster", icon: "⚡", columns: ["Engine", "Status", "Endpoint"],
+		hint: "Each cluster is a cache engine in the emulator (it speaks the Redis or Memcached protocol), on the port its node's Endpoint shows; the helper or tailcat makes that same port work on your computer.",
+		list: async (c) => listOf((await q(c, "elasticache", "2015-02-02")("DescribeCacheClusters", { ShowCacheNodeInfo: "true" })).CacheClusters, "CacheCluster").map((d) => ({ id: s(d.CacheClusterId), name: s(d.CacheClusterId),
+			cols: { Engine: `${s(d.Engine)} ${s(d.EngineVersion)}`.trim(), Status: s(d.CacheClusterStatus), Endpoint: endpoint(listOf(d.CacheNodes, "CacheNode")[0]?.Endpoint) } })),
+		create: { fields: [
+			{ name: "CacheClusterId", label: "Name", required: true, placeholder: "app-cache" },
+			{ name: "Engine", label: "Engine", type: "select", options: ["redis", "valkey", "memcached"], value: "redis" },
+		], run: (c, v) => q(c, "elasticache", "2015-02-02")("CreateCacheCluster", { CacheClusterId: v.CacheClusterId!, Engine: v.Engine!, CacheNodeType: "cache.t3.micro", NumCacheNodes: "1" }) },
+		describe: async (c, id) => listOf((await q(c, "elasticache", "2015-02-02")("DescribeCacheClusters", { CacheClusterId: id, ShowCacheNodeInfo: "true" })).CacheClusters, "CacheCluster")[0],
+		remove: (c, id) => q(c, "elasticache", "2015-02-02")("DeleteCacheCluster", { CacheClusterId: id }),
+	}] },
 
 	cloudformation: { kinds: [{
 		id: "stacks", title: "Stacks", singular: "stack", icon: "🏗️", columns: ["Status", "Created"],

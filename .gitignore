@@ -3,3 +3,5 @@ dist/
 web/public/image
 *.log
 .DS_Store
+web/public/tailcat/
+.probe/

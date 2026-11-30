@@ -1,4 +1,4 @@
-// The bridge helper against a fake page (Node's WebSocket): pairing, the
+// The unaws helper against a fake page (Node's WebSocket): pairing, the
 // Origin and token checks, and byte-exact relaying of a large payload both
 // ways (the fake page echoes what the "emulator" receives).
 
@@ -16,7 +16,7 @@ const ORIGIN = "http://page.test";
 const dir = mkdtempSync(join(tmpdir(), "bridge-test-"));
 
 function startBridge(): Promise<{ token: string; stop(): void }> {
-	const p = spawn(process.execPath, ["bridge/aws-emulator-bridge.mjs", "--port", String(APP), "--ws-port", String(WS), "--origin", ORIGIN, "--no-open", "--dir", dir], { stdio: ["ignore", "ignore", "pipe"] });
+	const p = spawn(process.execPath, ["bridge/unaws-helper.mjs", "--port", String(APP), "--ws-port", String(WS), "--origin", ORIGIN, "--no-open", "--dir", dir], { stdio: ["ignore", "ignore", "pipe"] });
 	let err = "";
 	return new Promise((res, rej) => {
 		p.stderr.on("data", (d) => {
@@ -44,15 +44,32 @@ test("bridge relays app connections to the page, byte for byte", async () => {
 		// The fake page: pairs, then echoes every byte of each connection back.
 		const control = ws(`/control?token=${b.token}`);
 		await opened(control);
-		control.send(JSON.stringify({ type: "hello", version: "test", caPem: "-----BEGIN CERTIFICATE-----\nx\n-----END CERTIFICATE-----\n", region: "us-east-1" }));
+		// Routes: the API, a database at a free port, and a databases tab's API.
+		const DB = APP + 2000, DBAPI = APP + 2001;
+		const opens: number[] = [];
+		let listening: Record<string, number> = {};
+		control.send(JSON.stringify({ type: "hello", version: "test", cas: ["-----BEGIN CERTIFICATE-----\nx\n-----END CERTIFICATE-----", "-----BEGIN CERTIFICATE-----\ny\n-----END CERTIFICATE-----"], region: "us-east-1",
+			apis: [{ port: 9297, services: null }, { port: DBAPI, services: ["rds", "elasticache"], caPem: "-----BEGIN CERTIFICATE-----\ny\n-----END CERTIFICATE-----" }],
+			routes: [{ port: 9297, label: "AWS API" }, { port: DB, label: "PostgreSQL app-db" }, { port: DBAPI, label: "AWS API (databases tab)" }] }));
 		control.onmessage = (e) => {
 			const m = JSON.parse(String(e.data));
+			if (m.type === "listening") listening = m.ports;
 			if (m.type !== "open") return;
+			opens.push(m.port);
 			const c = ws(`/conn?token=${b.token}&id=${m.id}`);
 			c.binaryType = "arraybuffer";
 			c.onmessage = (ev) => c.send(ev.data as ArrayBuffer);
 		};
-		await new Promise((r) => setTimeout(r, 200));
+		await new Promise((r) => setTimeout(r, 300));
+		assert.equal(listening["9297"], APP);
+		assert.equal(listening[String(DB)], DB, "a database gets the same port number when it is free");
+		const env1 = readFileSync(join(dir, ".env"), "utf8");
+		assert.match(env1, new RegExp(`AWS_ENDPOINT_URL_RDS=http://127.0.0.1:${DBAPI}`), "the databases tab's API is plain HTTP on loopback (the helper does its TLS)");
+		assert.match(env1, new RegExp(`AWS_ENDPOINT_URL_ELASTICACHE=http://127.0.0.1:${DBAPI}`));
+		assert.equal(readFileSync(join(dir, "ca.pem"), "utf8").match(/BEGIN CERTIFICATE/g)?.length, 1, "ca.pem holds only the main emulator's certificate");
+		// A connection to the database port is announced with that port.
+		await new Promise<void>((res, rej) => { const s = connect(DB, "127.0.0.1"); s.on("data", () => { s.destroy(); res(); }); s.on("error", rej); s.write("ping"); });
+		assert.ok(opens.includes(DB));
 
 		// The env files are written on hello.
 		const env = readFileSync(join(dir, ".env"), "utf8");

@@ -16,7 +16,7 @@ import { mkdtempSync, readFileSync, writeFileSync, existsSync, readdirSync, copy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const SITE = process.argv[2] ?? "https://englishcompiler.github.io/aws-emulator-unkernel/";
+const SITE = process.argv[2] ?? "https://englishcompiler.github.io/unaws/";
 const W = 1280, H = 720;
 const work = mkdtempSync(join(tmpdir(), "demo-"));
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -24,7 +24,7 @@ const log = (m: string) => console.error(`[demo] ${m}`);
 
 // ---------------------------------------------------------------- the bridge helper
 const bridgeDir = join(work, "bridge");
-const bridge = spawn(process.execPath, ["bridge/aws-emulator-bridge.mjs", "--no-open", "--dir", bridgeDir, "--page", SITE, "--port", "19297", "--ws-port", "19298"], { stdio: ["ignore", "ignore", "pipe"] });
+const bridge = spawn(process.execPath, ["bridge/unaws-helper.mjs", "--no-open", "--dir", bridgeDir, "--page", SITE, "--port", "19297", "--ws-port", "19298"], { stdio: ["ignore", "ignore", "pipe"] });
 const link = await new Promise<string>((res, rej) => {
 	let err = "";
 	bridge.stderr.on("data", (d) => { err += d; const m = /(https?:\/\/\S+#bridge=\S+)/.exec(err); if (m) res(m[1]!); });

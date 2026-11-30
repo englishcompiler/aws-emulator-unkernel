@@ -23,7 +23,7 @@ concurrency:
 
 env:
   EMU_URL: https://downloads.aws.com/aws-emulator/packages/aws-emulator/LTS/latest/aws-emulator_arm64.deb
-  SITE: https://englishcompiler.github.io/aws-emulator-unkernel/
+  SITE: https://englishcompiler.github.io/unaws/
 
 jobs:
   build:
@@ -90,14 +90,25 @@ jobs:
         env:
           REQUIRE_WARM: "1"
 
-      - name: Tests (bridge relay; the page's boot path against a CDN that fails every other request)
+      - name: Tests (helper relay and routes, the multiplexer, the page's boot path against a CDN that fails every other request)
         if: steps.check.outputs.publish == 'true'
         run: npm test
+
+      - uses: actions/setup-go@v5
+        if: steps.check.outputs.publish == 'true'
+        with:
+          go-version: "1.27.4"
+          cache-dependency-path: tailcat/go.sum
+
+      - name: Build the tailcat listener (Go to WebAssembly)
+        if: steps.check.outputs.publish == 'true'
+        run: tailcat/build.sh
 
       - name: Build the page
         if: steps.check.outputs.publish == 'true'
         run: |
           npx vite build -c web/vite.config.ts
+          test -s dist/site/tailcat/unaws-tailcat.wasm.gz
           mkdir -p dist/site/image
           cd dist/image
           cp packs.json image.json THIRD_PARTY_LICENSES GLIBC_COPYRIGHT VERSIONS emulator-*.p[0-9][0-9][0-9] *-*.pack ../site/image/

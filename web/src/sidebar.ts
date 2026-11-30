@@ -21,7 +21,7 @@ export interface SidebarOptions {
 	onNavigate: () => void;
 }
 
-const EXPANDED_KEY = "aws-emulator-expanded";
+const EXPANDED_KEY = "unaws-expanded";
 const SHOW = 12;
 
 export function createSidebar(nav: HTMLElement, o: SidebarOptions) {

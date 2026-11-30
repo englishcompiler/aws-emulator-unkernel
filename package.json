@@ -1,18 +1,18 @@
 {
-  "name": "aws-emulator-unkernel",
-  "version": "0.1.0",
-  "description": "AWS Emulator running in your browser on unkernel (Linux on WebAssembly), reachable from apps on your computer",
+  "name": "unaws",
+  "version": "0.2.0",
+  "description": "unaws: the real AWS Emulator in your browser tab (unkernel, Linux in WebAssembly), with real RDS and ElastiCache databases; apps connect through a local helper, tailcat or Tailscale",
   "license": "MIT",
   "type": "module",
   "private": true,
   "bin": {
-    "aws-emulator-bridge": "bridge/aws-emulator-bridge.mjs"
+    "unaws": "bridge/unaws-helper.mjs"
   },
   "files": [
     "bridge/"
   ],
   "engines": {
-    "node": ">=20"
+    "node": ">=22.6"
   },
   "scripts": {
     "image": "image/build.sh dist/image",
@@ -20,10 +20,14 @@
     "dev": "vite web",
     "build": "vite build web",
     "test": "node --test test/*.test.ts",
-    "smoke": "node test/run-smoke.ts"
+    "smoke": "node test/run-smoke.ts",
+    "tailcat": "tailcat/build.sh",
+    "e2e": "node scripts/e2e.ts"
   },
   "devDependencies": {
     "@types/node": "24.10.1",
+    "@types/pg": "^8.23.1",
+    "pg": "^8.23.1",
     "playwright": "1.64.1",
     "typescript": "5.9.3",
     "unkernel": "0.3.0-261129-61519ce",

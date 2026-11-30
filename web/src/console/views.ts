@@ -2,9 +2,10 @@
 // in-page AWS client (client.ts). Loaded on first visit to a service page.
 
 import { h, mount, confirmButton, fmtBytes, fmtTime } from "../dom.ts";
-import { pageHead, callout, codeBlock, consoleContext, type Route } from "../ui.ts";
+import { pageHead, callout, codeBlock, type Route } from "../ui.ts";
+import { clientNow } from "../boot.ts";
 import { state } from "../store.ts";
-import { AwsClient, AwsError, uriEncode, xmlText, xmlAll } from "./client.ts";
+import { type AwsClient, AwsError, uriEncode, xmlText, xmlAll } from "./client.ts";
 import { serviceById } from "../catalog.ts";
 import { renderGeneric, hasSpec, usage } from "./generic.ts";
 import { treeOf } from "./specs.ts";
@@ -12,15 +13,8 @@ import { treeOf } from "./specs.ts";
 type Nav = { go: (page: string, ...parts: string[]) => void; href: (page: string, ...parts: string[]) => string };
 type Ctx = { c: AwsClient; nav: Nav; el: HTMLElement; route: Route; rerender: () => void };
 
-let client: AwsClient | null = null;
-function getClient(): AwsClient | null {
-	if (client) return client;
-	const { machine, started } = consoleContext();
-	if (!machine || !started) return null;
-	client = new AwsClient(machine as unknown as { connect(p: number): Promise<unknown> }, started.caPem, started.credentials);
-	(globalThis as Record<string, unknown>).awsConsole = client;   // for the browser console: awsConsole.json(...), .rest(...)
-	return client;
-}
+/** The page's AWS client (boot.ts makes it once the emulator runs; RDS and ElastiCache go to a databases tab when one is open). */
+const getClient = (): AwsClient | null => clientNow();
 
 const PAGES: Record<string, { icon: string; title: string; render: (x: Ctx) => Promise<void> }> = {
 	s3: { icon: "🪣", title: "S3", render: s3 },

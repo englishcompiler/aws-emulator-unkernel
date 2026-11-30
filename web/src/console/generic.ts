@@ -158,7 +158,7 @@ export function usage(meta: ServiceMeta): HTMLElement {
 	const cmd = meta.example.js.split("(")[0];
 	const py = /^\w+/.exec(meta.example.py)?.[0] ?? "client";   // the example's own variable (not "lambda", a Python keyword)
 	return toggle("💻 Use it from your app",
-		h("p", { class: "muted" }, "With ", h("code", null, "~/.aws/emulator-unkernel/env.sh"), " sourced (Connect page), SDKs find the endpoint and certificate by themselves."),
+		h("p", { class: "muted" }, "With ", h("code", null, "~/.aws/unaws/env.sh"), " sourced (Connect page), SDKs find the endpoint and certificate by themselves."),
 		h("p", null, h("b", null, "AWS CLI")), codeBlock(meta.example.cli),
 		h("p", null, h("b", null, "Python (boto3)")), codeBlock(`import boto3\n${py} = boto3.client("${meta.boto}")\nprint(${meta.example.py})`),
 		h("p", null, h("b", null, "JavaScript (AWS SDK v3)")), codeBlock(`import { ${client}, ${cmd} } from "${pkg}";\nconst client = new ${client}({});\nconsole.log(await client.send(new ${meta.example.js}));`),
