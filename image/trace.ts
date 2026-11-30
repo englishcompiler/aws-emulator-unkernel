@@ -10,7 +10,7 @@
 //       STS, IAM, Secrets Manager, SSM, KMS, Logs, EventBridge, Lambda).
 // Needs the AWS CLI on PATH for the warm tier (skipped without it).
 
-import { readFileSync, openSync, readSync, writeFileSync, fstatSync, mkdtempSync, linkSync, readdirSync, unlinkSync } from "node:fs";
+import { readFileSync, openSync, readSync, writeFileSync, fstatSync, mkdtempSync, readdirSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
@@ -23,10 +23,11 @@ import { runCalls } from "../test/smoke.ts";
 
 const dir = process.argv[2] ?? "dist/image";
 const imagePath = join(dir, "emulator.erofs");
-// Files are published under content-addressed names: emulator-<sha>.erofs, <tier>-<sha>.pack.
-for (const f of readdirSync(dir)) if (/^(emulator|boot|warm)-[0-9a-f]{12}\.(erofs|pack)$/.test(f)) unlinkSync(join(dir, f));
+// Files are published under content-addressed names: emulator-<sha>.pNNN, <tier>-<sha>.pack.
+for (const f of readdirSync(dir)) if (/^(emulator|boot|warm)-[0-9a-f]{12}\.(erofs|pack|p\d{3})$/.test(f)) unlinkSync(join(dir, f));
 const image = JSON.parse(readFileSync(join(dir, "image.json"), "utf8")) as { size: number; sha256: string; emulator: string };
 const tag = image.sha256.slice(0, 12);
+const PART_SIZE = 16 * 1024 * 1024;
 const log = (l: string) => console.error(`[trace] ${l}`);
 
 /** A file-backed DiskBase that records the chunks it is asked for, in first-read order. */
@@ -91,9 +92,17 @@ if (hasCli) {
 
 const tiers = [writeTier("boot", boot)];
 if (warm.length) tiers.push(writeTier("warm", warm));
-const imageFile = `emulator-${tag}.erofs`;
-const index: PackIndex = { version: 2, image: { file: imageFile, size: image.size, sha256: image.sha256, emulator: image.emulator }, chunkSize: CHUNK_SIZE, tiers };
-linkSync(imagePath, join(dir, imageFile));   // a hard link: emulator.erofs stays for the next trace
+// The image is published in parts (web/src/partsimage.ts says why).
+const files: string[] = [];
+for (let off = 0, n = 0; off < base.size; off += PART_SIZE, n++) {
+	const len = Math.min(PART_SIZE, base.size - off);
+	const b = Buffer.alloc(len);
+	readSync(base.fd, b, 0, len, off);
+	const f = `emulator-${tag}.p${String(n).padStart(3, "0")}`;
+	writeFileSync(join(dir, f), b);
+	files.push(f);
+}
+const index: PackIndex = { version: 3, image: { parts: { partSize: PART_SIZE, files }, size: image.size, sha256: image.sha256, emulator: image.emulator }, chunkSize: CHUNK_SIZE, tiers };
 writeFileSync(join(dir, "packs.json"), JSON.stringify(index));
-log(`wrote packs.json (image ${imageFile})`);
+log(`wrote packs.json and ${files.length} image parts of ${PART_SIZE / 1048576} MiB`);
 process.exit(0);

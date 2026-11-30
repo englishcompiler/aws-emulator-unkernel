@@ -80,10 +80,6 @@ jobs:
       - run: npm ci
         if: steps.check.outputs.publish == 'true'
 
-      - name: Bridge tests
-        if: steps.check.outputs.publish == 'true'
-        run: npm test
-
       - name: Build the emulator image
         if: steps.check.outputs.publish == 'true'
         run: image/build.sh dist/image
@@ -94,13 +90,17 @@ jobs:
         env:
           REQUIRE_WARM: "1"
 
+      - name: Tests (bridge relay; the page's boot path against a CDN that fails every other request)
+        if: steps.check.outputs.publish == 'true'
+        run: npm test
+
       - name: Build the page
         if: steps.check.outputs.publish == 'true'
         run: |
           npx vite build -c web/vite.config.ts
           mkdir -p dist/site/image
           cd dist/image
-          cp packs.json image.json THIRD_PARTY_LICENSES GLIBC_COPYRIGHT VERSIONS emulator-*.erofs *-*.pack ../site/image/
+          cp packs.json image.json THIRD_PARTY_LICENSES GLIBC_COPYRIGHT VERSIONS emulator-*.p[0-9][0-9][0-9] *-*.pack ../site/image/
           printf '{"etag":"%s","built":"%s","commit":"%s"}\n' "${{ steps.check.outputs.etag }}" "$(date -u +%FT%TZ)" "$GITHUB_SHA" > ../site/image/source.json
           touch ../site/.nojekyll
           du -sh ../site ../site/image/*

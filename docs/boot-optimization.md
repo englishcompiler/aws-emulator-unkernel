@@ -76,6 +76,26 @@ guest read waits for its pack instead of making its own request; anything
 not packed is read lazily as before. Packs are kept in Cache Storage, and
 all files are named by content hash, so a redeploy never mixes two builds.
 
+## The CDN: why the image is in parts
+
+GitHub Pages' CDN answers a Range request on a cold edge only after it has
+filled the whole file from origin. Right after a deploy, the first range of
+the single 299 MB image file waited about 30 s and then got HTTP 503 (the
+same request took 5 s from a terminal, then 40 ms once the edge had it).
+Every deploy empties the edges again.
+
+So the image is published as 18 parts of 16 MiB, read by the page's own
+range reader (`web/src/partsimage.ts`): each request times out after 20 s
+and is retried up to 5 times with backoff, and an interrupted pack resumes.
+`test/image.test.ts` boots the page's path against a server that answers
+every other request with 503: the emulator still comes up, with no failed
+reads.
+
+A read of a chunk that a pack will deliver waits for the pack at most
+150 ms, then fetches the chunk itself: the boot's reads vary a little from
+run to run, and a chunk the trace saw late must not hold the boot until the
+stream gets there.
+
 ## Snapshots: the quick start
 
 unkernel can snapshot a running machine. A snapshot taken after the emulator

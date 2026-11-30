@@ -82,7 +82,7 @@ async function boot(mode: Mode) {
 		// the tailnet (and always boots fresh: the certificate must name its address).
 		step("kernel", "busy", "downloading");
 		const kt = performance.now();
-		const imageFile = opened.index?.image.file;
+		const imageFile = opened.index.image.sha256.slice(0, 12);
 		const quick = mode.kind === "local" && imageFile && !new URLSearchParams(location.search).has("fresh")
 			? await loadQuickstart(imageFile) : null;
 		let tsResolve!: (addr: string) => void, tsReject!: (e: Error) => void;
