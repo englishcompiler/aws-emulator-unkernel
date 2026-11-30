@@ -34,6 +34,18 @@ export const CALLS: [string, string[]][] = [
 	["logs create-log-group", ["logs", "create-log-group", "--log-group-name", `demo-${RUN}`]],
 	["events put-events", ["events", "put-events", "--entries", '[{"Source":"demo","DetailType":"d","Detail":"{}"}]']],
 	["lambda list-functions", ["lambda", "list-functions"]],
+	// What the page's console calls when its service pages open (warm pack).
+	["s3api list-buckets", ["s3api", "list-buckets"]],
+	["s3api list-objects-v2", ["s3api", "list-objects-v2", "--bucket", `demo-${RUN}`, "--delimiter", "/"]],
+	["dynamodb list-tables", ["dynamodb", "list-tables"]],
+	["dynamodb describe-table + scan", ["dynamodb", "scan", "--table-name", `demo-${RUN}`, "--limit", "50"]],
+	["sqs list-queues", ["sqs", "list-queues"]],
+	["sqs get-queue-attributes", ["sqs", "get-queue-attributes", "--queue-url", "@QUEUE", "--attribute-names", "All"]],
+	["sns list-topics", ["sns", "list-topics"]],
+	["secretsmanager list-secrets", ["secretsmanager", "list-secrets"]],
+	["ssm describe-parameters", ["ssm", "describe-parameters"]],
+	["logs describe-log-groups", ["logs", "describe-log-groups"]],
+	["logs describe-log-streams", ["logs", "describe-log-streams", "--log-group-name", `demo-${RUN}`]],
 ];
 
 export interface CallResult { name: string; ok: boolean; ms: number; out: string }
