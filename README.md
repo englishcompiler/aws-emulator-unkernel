@@ -83,8 +83,9 @@ and every 6 hours republishes if AWS has published a new emulator package.
 ## Limits
 
 - Chrome, Edge and Firefox (unkernel needs WebAssembly JSPI).
-- Chrome asks once whether the page may connect to apps on this device (the
-  helper on 127.0.0.1): allow it.
+- Chrome asks once whether the page may "access other apps and services on
+  this device" (the helper on 127.0.0.1): allow it, or the page waits at
+  "pairing". Until you answer, Chrome holds the connection without an error.
 - One CPU, 1 GiB of guest memory. Big workloads will be slower than a native
   emulator; this is for tests and trying things.
 - Services that start servers of their own (databases, WebSocket APIs) listen

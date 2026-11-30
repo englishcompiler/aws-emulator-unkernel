@@ -170,7 +170,7 @@ async function boot(mode: Mode) {
 					hello: { version: started.version, caPem: started.caPem, credentials: started.credentials, region: "us-east-1" },
 					onState: (s: BridgeState) => step("conn", s.connected ? "done" : "fail",
 						s.connected ? `helper paired · ${s.open} open, ${s.total} connections · ${mb(s.bytesIn)} in, ${mb(s.bytesOut)} out`
-							: `${s.error ?? "not paired"} · retrying`),
+							: s.error ?? "not paired"),
 				});
 			}
 		} else step("conn", "done", `tailnet ${bind}:${EMULATOR_PORT}`);

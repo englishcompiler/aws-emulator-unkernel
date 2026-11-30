@@ -81,11 +81,28 @@ export function startBridge({ port, token, vm, hello, onState = () => {}, log = 
 		finish();
 	};
 
+	/**
+	 * Chrome (Local Network Access) holds a public page's connection to
+	 * 127.0.0.1 until the user allows "apps and services on this device":
+	 * the WebSocket then stays CONNECTING with no error. Say so.
+	 */
+	const lnaHint = async (ws: WebSocket) => {
+		let st = "";
+		try { st = (await navigator.permissions.query({ name: "local-network-access" as PermissionName })).state; } catch {}
+		if (ws.readyState !== WebSocket.CONNECTING || control !== ws) return;
+		state.error = st === "denied"
+			? "blocked: allow \"apps and services on this device\" for this site (site settings, left of the address bar), then reload"
+			: "waiting for your OK: allow this site to access apps on this device (prompt by the address bar)";
+		emit();
+	};
+
 	const connect = () => {
 		if (stopped) return;
 		const ws = new WebSocket(`${base}/control?${q}`);
 		control = ws;
+		const hint = setTimeout(() => void lnaHint(ws), 2500);
 		ws.onopen = () => {
+			clearTimeout(hint);
 			retry = 1000;
 			state.connected = true; state.error = undefined; emit();
 			ws.send(JSON.stringify({ type: "hello", ...hello }));
@@ -97,6 +114,7 @@ export function startBridge({ port, token, vm, hello, onState = () => {}, log = 
 			if (m.type === "open" && typeof m.id === "number") void carry(m.id);
 		};
 		ws.onclose = (e) => {
+			clearTimeout(hint);
 			if (control !== ws) return;
 			state.connected = false;
 			state.error = e.code === 4000 ? "another page took over the bridge" : "bridge helper not reachable";
